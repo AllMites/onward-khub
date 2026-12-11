@@ -1,2 +1,4 @@
 onward.loader.user.js
 __pycache__/
+app/node_modules/
+app/dist/

@@ -1,4 +1,4 @@
-"""Dev helper: builds onward.user.js from index.html and skin.css, then serves this folder on 127.0.0.1:8097.
+"""Dev helper: builds onward.user.js from app/dist/index.html (run `pnpm build` in app/ first) and skin.css, then serves this folder on 127.0.0.1:8097.
 The userscript swaps K-Hub's dashboard for Onward and restyles every other K-Hub page, inside the student's own browser session."""
 import json, pathlib, http.server, functools, time
 here = pathlib.Path(__file__).parent
@@ -14,9 +14,15 @@ HEAD = """// ==UserScript==
 # dashboard is hidden meanwhile, and if the app has drawn nothing 5 seconds after the swap the loader falls back to
 # the classic dashboard. Every other page: a stylesheet only, plus a small dock. K-Hub's page and forms are untouched.
 BODY = r"""(function () {
-  if (window.top !== window) return;
-  window.__onward = 1; // tells the one-time loader that this file was read
   const HTML = %s, SKIN = %s;
+  const SKIN_AND_EMBED = SKIN + 'nav.navbar,.drawer,.drawer-toggles,#page-header,#page-footer,footer,.secondary-navigation,.activity-navigation,#theme_boost-drawers-courseindex,.btn-footer-popover,[data-region="footer-container-popover"]{display:none!important}#page,#page.drawers{margin:0!important;padding:0!important}#page.drawers .main-inner,.main-inner{margin:0 auto!important;padding:16px!important;max-width:820px!important}';
+  // Inside an Onward pane: K-Hub's own page with its chrome hidden, so a lesson, file or quiz reads as part of the workspace.
+  if (window.top !== window) {
+    let mine = false; try { mine = window.parent.document.documentElement.dataset.onward === '1'; } catch {}
+    if (mine) { const st = document.createElement('style'); st.textContent = SKIN_AND_EMBED; (document.documentElement || document).appendChild(st); }
+    return;
+  }
+  window.__onward = 1; // tells the one-time loader that this file was read
   const root = () => document.documentElement, log = m => console.log('Onward: ' + m);
   const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   // K-Hub lands on "My courses" after sign-in, so that page opens Onward too (it has its own Courses tab).
@@ -97,10 +103,10 @@ BODY = r"""(function () {
 RAW = 'https://raw.githubusercontent.com/AllMites/onward-khub/main/onward.user.js'
 
 def build():
-    html = (here / 'index.html').read_text(encoding='utf-8')
+    html = (here / 'app/dist/index.html').read_text(encoding='utf-8')
     css = (here / 'skin.css').read_text(encoding='utf-8')
     # Tampermonkey updates when @version goes up. Version = newest edit time of the sources, so it only moves when they do.
-    t = time.gmtime(max((here / f).stat().st_mtime for f in ('index.html', 'skin.css', 'dev.py')))
+    t = time.gmtime(max((here / f).stat().st_mtime for f in ('app/dist/index.html', 'skin.css', 'dev.py')))
     meta = f'// @version      1.{time.strftime("%Y%m%d.%H%M", t)}\n// @updateURL    {RAW}\n// @downloadURL  {RAW}\n// @grant'
     (here / 'onward.user.js').write_text(HEAD.replace('// @grant', meta) + BODY % (json.dumps(html), json.dumps(css)), encoding='utf-8')
     # Install this one once. It loads onward.user.js from disk on every page, so a rebuild needs no re-paste.
@@ -130,7 +136,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_response(204); self.end_headers()
     def do_GET(self):
-        build()  # always serve a userscript that matches index.html and skin.css
+        build()  # always serve a userscript that matches the app build and skin.css
+        if self.path.split('?')[0] in ('/', '/index.html'): self.path = '/app/dist/index.html'
         super().do_GET()
 
 if __name__ == '__main__':

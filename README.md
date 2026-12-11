@@ -17,12 +17,23 @@ Onward opens K-Hub on your next piece of work instead of the course list, with h
 
 ## Using it
 
-- **Dashboard** shows your next task first. Tap a task to open it on K-Hub.
-- **Dock** at the bottom of every K-Hub page: **‹ Onward** goes back, **Next** jumps to the next item in that task, **Plain look** turns the restyle off (press **Glass look** to bring it back).
-- **Need the normal K-Hub dashboard?** Add `?classic=1` to the address, like `https://khub.mc.pshs.edu.ph/my/?classic=1`.
-- **Offline warning:** if your connection drops, a red bar tells you. Pressing Submit while offline is held back, so your answers stay on the page. Press it again once you're back online.
+Onward is one screen. Nothing reloads the page.
+
+- **Course list (left):** every course opens into its sections and items. Tap anything to open it as a tab. A dot shows whether it is done.
+- **Stream (home tab):** the week at a glance, one suggested next step, then all your work. Group it by date, course or type. Tap the star on work you want first; starred work leads the suggestion.
+- **Tabs and split view:** open as many things as you like. Ctrl-click (or middle-click) opens a thing beside what you have open, and the split button on a tab moves it to the other side. Good for reading a lesson while you write.
+- **A task:** brief, steps, notes and hand-in on one page. Slide to hand in. Finishing a task never jumps you on: you get a short list to pick from, or you stop.
+- **Lessons, files and quizzes** open inside a tab as K-Hub's own page, without its menus.
+- **Search** (top left) finds work, courses and materials.
+- **On a phone** there is one pane. The list button on the tab bar opens the course list.
+- **On other K-Hub pages** the dock at the bottom has **‹ Onward** (back), **Next** and **Plain look**.
+- **Need the normal K-Hub dashboard?** Add `?classic=1` to the address, like `https://khub.mc.pshs.edu.ph/my/?classic=1`, or press **Classic**.
+- **Offline warning:** if your connection drops, a red bar tells you. Your ticks, notes and drafts stay on this device.
 - **Stays signed in** while the tab is open and in use, so a long quiz or essay doesn't log you out.
-- **AI briefs (optional):** Onward can write short task briefs if you paste in your own Anthropic API key. The key stays in your browser. Skip this if you don't have one. Everything else works without it.
+
+## Building it
+
+The app is React with the Liquid Glass components, in `app/`. `pnpm build` in `app/` makes one HTML file, and `python dev.py` wraps it with `skin.css` into `onward.user.js` and serves a sample-data copy on http://127.0.0.1:8097.
 
 ## Updates
 

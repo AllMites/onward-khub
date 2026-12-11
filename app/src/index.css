@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/* Onward tokens. Light first, dark below. Same values the K-Hub skin (skin.css) uses. */
+@theme {
+  --color-bg: #f2f2f7; --color-surface: #fff; --color-ink: #000; --color-mute: #6e6e73; --color-line: rgba(60,60,67,.16);
+  --color-fill: #e5e5ea; --color-accent: #0071e3; --color-tint: #e3efff; --color-good: #248a3d; --color-warn: #b25000;
+  --color-bad: #d70015; --color-bad-tint: #ffe5e7;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #000; --color-surface: #1c1c1e; --color-ink: #fff; --color-mute: #98989f; --color-line: rgba(84,84,88,.55);
+    --color-fill: #2c2c2e; --color-accent: #0a84ff; --color-tint: #0f2a47; --color-good: #30d158; --color-warn: #ffb340;
+    --color-bad: #ff6961; --color-bad-tint: #3a1517; color-scheme: dark;
+  }
+}
+html, body { height: 100%; background: var(--color-bg); color: var(--color-ink); font: 17px/25px var(--font-sans); -webkit-font-smoothing: antialiased; }
+body { overflow: hidden; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+
+/* The teacher's brief: cleaned HTML, so it needs its own reading styles. */
+.prose { padding: 14px 18px; font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
+.prose > * + * { margin-top: 10px; }
+.prose ul { list-style: disc; padding-left: 22px; } .prose ol { list-style: decimal; padding-left: 22px; }
+.prose a { color: var(--color-accent); } .prose h3 { font-weight: 700; } .prose img { max-width: 100%; height: auto; border-radius: 10px; }
+.prose table { display: block; overflow-x: auto; } .prose td, .prose th { border: 1px solid var(--color-line); padding: 4px 8px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
