@@ -63,3 +63,6 @@ body.dragging { user-select: none; cursor: grabbing; } body.dragging * { cursor:
 /* K-Hub's file-type icons have no size of their own, so they would fill the column. */
 .prose img[src*="/theme/image.php"], .prose img[src*="/pix/"] { display: inline; width: 24px; height: 24px; vertical-align: -5px; border-radius: 0; }
 .prose img { max-height: 70vh; object-fit: contain; }
+/* Word documents drawn in a tab: pages sit on the app's own ground, not the library's grey. */
+.docx-host .docx-wrapper { background: transparent !important; padding: 16px !important; }
+.docx-host section.docx { box-shadow: 0 2px 16px rgba(0,0,0,.35) !important; border-radius: 4px; color: #000; }

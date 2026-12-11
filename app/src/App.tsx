@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { renderAsync } from 'docx-preview'
 import { GlassButton, GlassCard, GlassSlideToConfirm, GlassTabs } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { GlassSearch, type GlassSearchLayer } from '@/components/liquid-glass/glass-search'
@@ -43,7 +44,7 @@ function shut(n: number, id: string) {
 const go = (id: string, e?: { ctrlKey: boolean; metaKey: boolean; button: number }) => open(id, !!e && (e.ctrlKey || e.metaKey || e.button === 1))
 const itemOf = (id: string) => { for (const c of X.COURSES) { const i = c.items.find(x => x.id === id); if (i) return { c, i } } }
 const cmid = (u?: string) => (String(u || '').match(/[?&]id=(\d+)/) || [])[1]
-const docOf = (id: string) => { const [f, n] = id.slice(4).split('.'); return X.F[f]?.[+n] } // one file inside a K-Hub folder: doc-<folder>.<n>
+const docOf = (id: string): [string, string] | undefined => { const [f, n] = id.slice(4).split('.'); return f[0] === 'a' ? X.D[f.slice(1)]?.files?.[+n] as [string, string] | undefined : X.F[f]?.[+n] } // one file inside a K-Hub folder: doc-<folder>.<n>
 const framed = (id: string) => K.LIVE && (id.startsWith('doc-') || (id.startsWith('item-') && itemOf(id.slice(5))?.i.mod !== 'folder'))
 const titleOf = (id: string) => id === 'stream' ? 'Stream' : id.startsWith('doc-') ? docOf(id)?.[0] : id.startsWith('task-') ? K.task(id.slice(5))?.title : id.startsWith('course-') ? K.course(+id.slice(7))?.name : itemOf(id.slice(5))?.i.title
 const finishTask = (t: Task) => { buzz(); K.mark(t.id, 1); toast('Marked done', { description: t.title, action: { label: 'Undo', onAction: () => K.mark(t.id, null) } }) }
@@ -343,7 +344,7 @@ function Brief({ t }: { t: Task }) {
   const x = X.D[t.id]
   const body = x?.html ? <div className="prose" dangerouslySetInnerHTML={{ __html: x.html }} /> /* cleaned by tidy(): safe tags only */ : t.brief ? <div className="prose whitespace-pre-line">{t.brief}</div> : null
   if (!body) return null
-  const more = <>{x?.files?.length ? <div className="flex flex-wrap gap-2 px-4 pb-4">{x.files.map(f => <a key={f[1]} className="rounded-full bg-fill px-3.5 py-1.5 text-[15px] font-semibold" href={f[1]} target="_blank" rel="noopener">{f[0]}</a>)}</div> : null}
+  const more = <>{x?.files?.length ? <div className="flex flex-wrap gap-2 px-4 pb-4">{x.files.map((f, n) => { const d = 'doc-a' + t.id + '.' + n; return <button key={d} className="tap rounded-full bg-fill px-3.5 py-1.5 text-[15px] font-semibold hover:bg-line" title="Open here. Ctrl-click or drag to open beside." onClick={e => go(d, e)} onAuxClick={e => e.button === 1 && go(d, e)} {...dragProps(d)} {...ctx(d)}>{f[0]}</button> })}</div> : null}
     {x?.lost ? <p className="px-4 pb-4 text-[15px] text-mute">{x.lost} embedded item{x.lost === 1 ? '' : 's'} (video or outside content) cannot show here. Open on K-Hub to see {x.lost === 1 ? 'it' : 'them'}.</p> : null}</>
   return <><H2 note={X.aiBusy[t.id] ? 'Writing the short version…' : X.aiErr[t.id] ? 'Short version failed: ' + X.aiErr[t.id] : undefined}>Brief</H2>
     {X.aiErr[t.id] && <Chip onClick={() => K.aiBrief(t, true)}>Try again</Chip>}
@@ -400,6 +401,7 @@ function Viewer({ id }: { id: string }) {
   const x = itemOf(id)
   if (!x) return <Panel className="p-5 text-mute">This item is no longer on K-Hub.</Panel>
   if (x.i.mod === 'folder') return <Folder x={x} />
+  if (K.LIVE && x.i.url && x.i.mod === 'resource') return <Res url={x.i.url} title={x.i.title} />
   if (!K.LIVE || !x.i.url) return <><Head over={x.c.name}>{x.i.title}</Head><Panel className="p-5 text-mute">Sample data: on K-Hub this {x.i.mod} opens right here, without leaving the page.</Panel></>
   return <iframe title={x.i.title} src={x.i.url} className="absolute inset-0 size-full border-0 bg-surface" />
 }
@@ -420,9 +422,44 @@ function Folder({ x }: { x: NonNullable<ReturnType<typeof itemOf>> }) {
 }
 function Doc({ id }: { id: string }) {
   const f = docOf(id)
-  if (!f) return <Panel className="p-5 text-mute">This file is no longer in its folder.</Panel>
+  if (!f) return <Panel className="p-5 text-mute">This file is no longer where it was.</Panel>
   if (!K.LIVE || !f[1]) return <><Head over="File">{f[0]}</Head><Panel className="p-5 text-mute">Sample data: on K-Hub this file opens right here.</Panel></>
-  return <iframe title={f[0]} src={f[1]} className="absolute inset-0 size-full border-0 bg-surface" />
+  return <FileView name={f[0]} url={f[1].replace(/[?&]forcedownload=1/, '')} />
+}
+// One file, shown the best way the browser can: its own viewer (PDF, pictures, video), a drawn Word document, or a download card.
+const kindOf = (name: string) => { const e = (name.split(/[?#]/)[0].match(/\.(\w+)$/) || [])[1]?.toLowerCase() || ''; return e === 'docx' ? 'docx' : /^(pdf|png|jpe?g|gif|webp|svg|txt|csv|mp4|webm|mp3|wav|html?)$/.test(e) ? 'frame' : 'none' }
+const center = 'absolute inset-0 grid place-content-center justify-items-center gap-3 p-6 text-center'
+function FileView({ name, url }: { name: string; url: string }) {
+  const k = kindOf(name), box = useRef<HTMLDivElement>(null), [st, setSt] = useState<'wait' | 'ok' | 'bad'>('wait')
+  useEffect(() => {
+    if (k !== 'docx') return
+    let gone = false; setSt('wait')
+    const el = box.current!, fit = () => { const page = el.querySelector<HTMLElement>('section.docx'); if (page) el.style.zoom = String(Math.min(1, (el.parentElement!.clientWidth - 32) / page.offsetWidth)) } // a page never needs sideways scrolling
+    const ro = new ResizeObserver(fit); ro.observe(el.parentElement!)
+    fetch(url).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob() }).then(b => gone ? null : renderAsync(b, el)).then(() => { if (!gone) { fit(); setSt('ok') } }).catch(() => { if (!gone) setSt('bad') })
+    return () => { gone = true; ro.disconnect() }
+  }, [url, k])
+  const save = <GlassButton size="sm" asChild><a href={url} download={name}>Download</a></GlassButton>
+  if (k === 'frame') return <iframe title={name} src={url} className="absolute inset-0 size-full border-0 bg-surface" />
+  if (k === 'docx' && st !== 'bad') return <div className="absolute inset-0 overflow-auto">
+    <div className="sticky top-0 z-10 flex justify-end p-2">{save}</div>
+    {st === 'wait' && <p className="p-6 text-center text-mute">Opening the document…</p>}
+    <div ref={box} className="docx-host -mt-10" />
+  </div>
+  return <div className={center}><span className="grid size-14 place-items-center rounded-2xl bg-tint text-accent [&>svg]:size-7">{I.file}</span>
+    <p className="max-w-md font-semibold break-words">{name}</p><p className="text-[15px] text-mute">{st === 'bad' && k === 'docx' ? 'This document could not be drawn here.' : 'This kind of file has no preview here.'}</p>{save}</div>
+}
+// A single-file K-Hub activity: ask K-Hub where it leads. A file gets the file viewer; a page is framed as it is.
+function Res({ url, title }: { url: string; title: string }) {
+  const [f, setF] = useState<[string, string] | 'page' | null>(null)
+  useEffect(() => {
+    let gone = false; setF(null); const c = new AbortController()
+    fetch(url, { signal: c.signal }).then(r => { const u = r.url; c.abort() // the address is all that is needed, not the body
+      if (!gone) setF(/pluginfile\.php/.test(u) ? [decodeURIComponent(u.split(/[?#]/)[0].split('/').pop()!), u.replace(/[?&]forcedownload=1/, '')] : 'page') }).catch(() => { if (!gone) setF('page') })
+    return () => { gone = true; c.abort() }
+  }, [url])
+  if (!f) return <p className={center + ' text-mute'}>Opening…</p>
+  return f === 'page' ? <iframe title={title} src={url} className="absolute inset-0 size-full border-0 bg-surface" /> : <FileView name={f[0]} url={f[1]} />
 }
 
 // ---- sidebar: search, the stream, and every course as a tree down to each item ----
@@ -445,6 +482,10 @@ function Tree() {
             return <div key={s.id}><button {...twist(k)}>{arrow(k)}<span className="truncate">{s.title}</span><span className="ml-auto shrink-0 text-[13px]">{items.length}</span></button>
               <Fold open={!!UI.open[k]}><div className="ml-3 border-l border-line pl-1">{items.map(i => {
                 const t = K.task(i.id), to = t ? 'task-' + t.id : 'item-' + i.id
+                if (i.mod === 'folder') { const fk = 'f' + i.id, fs = X.F[i.id] // a K-Hub folder opens in place; its files are read the first time
+                  return <div key={i.id}><button {...twist(fk)} onClick={() => { flip(fk); if (UI.open[fk]) K.folder(i.id).catch(() => {}) }} title={i.title} {...dragProps(to)} {...ctx(to)}>{arrow(fk)}<span className="truncate">{i.title}</span>{fs && <span className="ml-auto shrink-0 text-[13px]">{fs.length}</span>}</button>
+                    <Fold open={!!UI.open[fk]}><div className="ml-3 border-l border-line pl-1">{!fs ? <p className="px-2 py-1.5 text-[13px] text-mute">Reading the folder…</p> : fs.map((f, n) => { const d = 'doc-' + i.id + '.' + n
+                      return <button key={d} className={`${leaf} ${shown.includes(d) ? 'bg-tint text-accent' : ''}`} title={f[0]} onClick={e => go(d, e)} onAuxClick={e => e.button === 1 && go(d, e)} {...dragProps(d)} {...ctx(d)}><span className="grid size-4 shrink-0 place-items-center text-mute [&>svg]:size-3.5">{I.file}</span><span className="truncate">{f[0]}</span></button> })}</div></Fold></div> }
                 return <button key={i.id} className={`${leaf} ${shown.includes(to) ? 'bg-tint text-accent' : ''}`} title={i.title} onClick={e => go(to, e)} onAuxClick={e => e.button === 1 && go(to, e)} {...dragProps(to)} {...ctx(to)}><Marker m={K.markOf(i)} /><span className="truncate">{i.title}</span></button>
               })}</div></Fold></div>
           })}
@@ -457,7 +498,7 @@ function Search() {
   const layers: GlassSearchLayer[] = [
     { value: 'work', label: 'Work', icon: I.list, items: X.TASKS.map(t => ({ value: 'task-' + t.id, label: t.title, description: K.course(t.c)?.name })) },
     { value: 'courses', label: 'Courses', icon: I.books, items: X.COURSES.map(c => ({ value: 'course-' + c.id, label: c.name })) },
-    { value: 'materials', label: 'Materials', icon: I.file, items: X.COURSES.flatMap(c => c.items.filter(i => i.mod !== 'label' && !K.task(i.id)).map(i => ({ value: 'item-' + i.id, label: i.title, description: c.name }))) },
+    { value: 'materials', label: 'Materials', icon: I.file, items: X.COURSES.flatMap(c => c.items.filter(i => i.mod !== 'label' && !K.task(i.id)).map(i => ({ value: 'item-' + i.id, label: i.title, description: c.name }))).concat(Object.entries(X.F).flatMap(([k, fs]) => fs.map((f, n) => ({ value: 'doc-' + k + '.' + n, label: f[0], description: itemOf(k)?.i.title || 'Folder' })))) },
   ]
   return <GlassSearch label="Search" placeholder="Search everything" layers={layers} limit={6} className="w-full" onAction={i => open(i.value)} />
 }

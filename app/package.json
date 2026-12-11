@@ -13,6 +13,8 @@
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
+    "docx-preview": "^0.4.1",
+    "jszip": "^3.10.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
