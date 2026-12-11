@@ -12,7 +12,7 @@ export type Detail = { at: number; html: string; lost: number; text: string; fil
 export type Form = { text: boolean; had: string; files: boolean; types: string[]; statement: string }
 type Brief = { h: number; sum: string; steps: Step[]; hand: string[]; watch: string[] }
 export type Group = 'date' | 'course' | 'kind'
-type Saved = { ticks: Record<string, 1>; done: Record<string, 0 | 1>; notes: Record<string, string>; ai: Record<string, Brief>; draft: Record<string, string>; end: number; pins: string[]; sit: number; group: Group }
+type Saved = { ticks: Record<string, 1>; done: Record<string, 0 | 1>; notes: Record<string, string>; ai: Record<string, Brief>; draft: Record<string, string>; end: number; pins: string[]; sit: number; group: Group; seen: Record<string, 1> }
 
 export const LIVE = location.hostname === 'khub.mc.pshs.edu.ph' // on the school site: real data. Anywhere else: sample data.
 const U = 'https://khub.mc.pshs.edu.ph/mod/assign/view.php?id='
@@ -40,13 +40,13 @@ const SAMPLE_TASKS: Task[] = [
   { id: '9979', c: 198, mod: 'assign', title: '2-SW4 Similar Triangles', state: 'unknown', url: U + 9979, loose: true, top: true },
   { id: '1435', c: 43, mod: 'assign', title: 'Q2 WO6: Two Faces of Event, Credible or Clickbait?', state: 'unknown', url: U + 1435, loose: true, top: true },
   { id: '1434', c: 43, mod: 'assign', title: 'Q2 WO5: Which Side Are You On?', state: 'unknown', url: U + 1434, loose: true },
-  { id: 'r55', c: 55, mod: 'read', title: '3 unread in Physics 2', state: 'todo', steps: [['Power', 15], ['Momentum', 15], ['Collisions lab sheet', 15]] },
-  { id: 'r58', c: 58, mod: 'read', title: '1 unread in Research 1', state: 'todo', steps: [['Writing the protocol', 15]] },
+  { id: 'r55', c: 55, mod: 'read', title: '3 new in Physics 2', state: 'todo', steps: [['Power', 15], ['Momentum', 15], ['Collisions lab sheet', 15]] },
+  { id: 'r58', c: 58, mod: 'read', title: '1 new in Research 1', state: 'todo', steps: [['Writing the protocol', 15]] },
 ]
 
 // ---- state ----
 const KEY = 'onward.v1'
-const blank = (): Saved => ({ ticks: {}, done: {}, notes: {}, ai: {}, draft: {}, end: 0, pins: [], sit: 30, group: 'date' })
+const blank = (): Saved => ({ ticks: {}, done: {}, notes: {}, ai: {}, draft: {}, end: 0, pins: [], sit: 30, group: 'date', seen: {} })
 const read = <T,>(k: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? fallback } catch { return fallback } }
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private mode or full: the page still works */ } }
 export const X = {
@@ -81,7 +81,8 @@ export const pinned = (t: Task) => X.S.pins.includes(t.id)
 // Queue: the student's own picks first, in the order they picked them. Then dated work soonest first, then undated.
 // Unconfirmed work never jumps the line.
 export const queue = () => {
-  const todo = X.TASKS.filter(t => state(t) === 'todo').sort(byDue)
+  const all = X.TASKS.filter(t => state(t) === 'todo').sort(byDue)
+  const todo = all.filter(t => t.mod !== 'read' || pinned(t)) // new reading is not work: it waits in its own group unless picked
   const picks = X.S.pins.map(id => todo.find(t => t.id === id)).filter(Boolean) as Task[]
   return [...picks, ...todo.filter(t => !picks.includes(t))]
 }
@@ -123,10 +124,10 @@ export function groups(by: Group): [string, Task[]][] {
   const out = new Map<string, Task[]>()
   const put = (k: string, t: Task) => out.set(k, [...(out.get(k) || []), t])
   if (by === 'date') {
-    for (const k of ['Late', 'Today', 'Tomorrow', 'This week', 'Later', 'No date', 'Did you finish these?']) out.set(k, [])
+    for (const k of ['Late', 'Today', 'Tomorrow', 'This week', 'Later', 'No date', 'Did you finish these?', 'New to read']) out.set(k, [])
     for (const t of open) {
       const d = dueText(t).days
-      put(d == null ? (state(t) === 'unknown' ? 'Did you finish these?' : 'No date') : d < 0 ? 'Late' : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d <= 7 ? 'This week' : 'Later', t)
+      put(t.mod === 'read' ? 'New to read' : d == null ? (state(t) === 'unknown' ? 'Did you finish these?' : 'No date') : d < 0 ? 'Late' : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d <= 7 ? 'This week' : 'Later', t)
     }
   } else for (const t of open) put(by === 'course' ? course(t.c)?.name || 'Other' : KIND[t.mod || ''] || 'Other work', t)
   if (done.length) out.set('Done', done)
@@ -134,6 +135,20 @@ export function groups(by: Group): [string, Task[]][] {
 }
 // What to offer after finishing something: picks, then the soonest, never the task just closed. A choice, not a jump.
 export const suggest = (not: string, n = 3) => queue().filter(t => t.id !== not).slice(0, n)
+
+// ---- what a thing in a course is, so only work that can be finished is ever shown as unfinished ----
+// work: the student hands something in or answers. Everything else (files, pages, links, forums) is reference:
+// it can be new or seen, never "not done".
+const WORKMODS = ['assign', 'quiz', 'workshop', 'lesson', 'feedback', 'choice']
+export const isWork = (mod?: string) => WORKMODS.includes(mod || '')
+export type Mark = 'done' | 'todo' | 'unknown' | 'new' | 'ref'
+export function markOf(i: Item): Mark {
+  const t = task(i.id)
+  if (t) return state(t)
+  if (isWork(i.mod)) return i.done === false ? 'todo' : i.done ? 'done' : 'unknown'
+  return i.done || X.S.seen[i.id] ? 'ref' : i.done === false ? 'new' : 'ref' // K-Hub tracks a view and there is none yet: new
+}
+export const seen = (id: string, v: boolean) => { if (v) X.S.seen[id] = 1; else delete X.S.seen[id]; save() }
 
 // ---- actions ----
 export const tick = (t: Task, i: number) => { const k = t.id + ':' + i; if (X.S.ticks[k]) delete X.S.ticks[k]; else X.S.ticks[k] = 1; save() }
@@ -166,7 +181,6 @@ const cmid = (u: unknown) => (String(u || '').match(/[?&]id=(\d+)/) || [])[1]
 const plain = (h: string) => parse(h).body.textContent!.replace(/\s+/g, ' ').trim()
 // Brief keeps its paragraph and list breaks so it reads like the teacher wrote it.
 const briefText = (h: string) => parse((h || '').replace(/<\/(p|li|div|h\d|tr)>|<br\s*\/?>/gi, '$&\n')).body.textContent!.replace(/[ \t ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
-const WORK = ['assign', 'quiz', 'workshop', 'lesson', 'feedback', 'choice']
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function build(cl: any, act: any, up: any, states: any[]) {
   // Dated work. An "action event" only exists while the student still has to act, so it is a sure to-do.
@@ -188,7 +202,7 @@ export function build(cl: any, act: any, up: any, states: any[]) {
       out.items.push({ id: String(m.id), title, url: m.url, mod: m.module, done: has ? cs > 0 : null, sec: +m.sectionid })
       if (has) { out.tracked++; if (cs > 0) out.done++ }
       if (cs > 0) continue
-      if (!WORK.includes(m.module)) { if (has && m.module !== 'label') unread.push([title, 15, m.url]); continue }
+      if (!isWork(m.module)) { if (has && m.module !== 'label') unread.push([title, 15, m.url]); continue }
       const t: Task = { id: String(m.id), c: c.id, title, url: m.url, due: d?.due, brief: d?.brief, mod: m.module, state: 'unknown' }
       if (d?.todo || has) tasks.push({ ...t, state: 'todo', steps: m.module === 'quiz' ? [['Review your notes', 10], ['Take the quiz', 20]] : [['Read the brief', 5], ['Do the work', 20], ['Hand it in', 5]] })
       else if (d) tasks.push(t)
@@ -198,7 +212,7 @@ export function build(cl: any, act: any, up: any, states: any[]) {
     // about on Today. The rest still shows on the Work page. Needs teacher due dates to do better.
     const last = Math.max(-1, ...loose.map(t => t.sec)), top = loose.filter(t => t.sec === last).slice(-2)
     tasks.push(...loose.map(({ sec: _sec, ...t }) => ({ ...t, top: top.some(x => x.id === t.id) })))
-    if (unread.length) tasks.push({ id: 'r' + c.id, c: c.id, title: unread.length + ' unread in ' + name, state: 'todo', mod: 'read', url: unread[0][2], steps: unread.slice(0, 8) })
+    if (unread.length) tasks.push({ id: 'r' + c.id, c: c.id, title: unread.length + ' new in ' + name, state: 'todo', mod: 'read', url: unread[0][2], steps: unread.slice(0, 8) })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     out.sections = st.section.filter((x: any) => x.cmlist.length && x.visible !== false).map((x: any) => ({ id: +x.id, title: plain(x.title), url: x.sectionurl }))
     return out
@@ -409,6 +423,8 @@ function check() {
   console.assert(!p.some(x => x.t.state === 'unknown'), 'planner: unconfirmed work stays out')
   console.assert(p.every((x, k) => !k || x.t !== p[k - 1].t || x.i > p[k - 1].i), 'planner: steps stay in order')
   for (const by of ['date', 'course', 'kind'] as Group[]) console.assert(groups(by).reduce((a, g) => a + g[1].length, 0) === X.TASKS.length, 'work list by ' + by + ': every task shows exactly once')
+  console.assert(!queue().some(t => t.mod === 'read'), 'queue: reading never leads unless picked')
+  console.assert(markOf(X.COURSES[0].items[0]) === 'ref' && markOf(X.COURSES[4].items[1]) === 'new', 'marks: an untracked file is reference, a tracked unseen page is new, neither is "not done"')
   X.S.pins = ['r58']; console.assert(queue()[0].id === 'r58' && plan()[0].t.id === 'r58', 'picks: the student\'s own pick leads the queue')
   X.S.done['3036'] = 1; console.assert(!suggest('r58').some(t => t.id === '3036' || t.id === 'r58'), 'suggestions: never the task just closed or a done one')
   X.S = keep
