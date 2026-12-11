@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { GlassButton, GlassSlideToConfirm, GlassTabs } from '@/components/liquid-glass'
+import { GlassButton, GlassCard, GlassSlideToConfirm, GlassTabs } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { GlassSearch, type GlassSearchLayer } from '@/components/liquid-glass/glass-search'
 import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
@@ -50,7 +50,7 @@ const finishTask = (t: Task) => { buzz(); K.mark(t.id, 1); toast('Marked done', 
 // Dragging is done with pointer events, not the browser's own drag and drop, so the app owns every frame of it:
 // a ghost follows the pointer, tabs move aside for it, and a pane slides over to show the split before the drop.
 type Hot = { pane: number; zone: 'tabs' | 'here' | 'side'; before?: string | null }
-let drag: { id: string } | null = null, hot: Hot | null = null, at = [0, 0], sizing = false
+let drag: { id: string; w: number } | null = null, hot: Hot | null = null, at = [0, 0], sizing = false
 const buzz = (ms = 8) => { try { navigator.vibrate?.(ms) } catch { /* no motor */ } } // a tick in the hand on phones that have one
 const sameHot = (a: Hot | null, b: Hot | null) => a?.pane === b?.pane && a?.zone === b?.zone && a?.before === b?.before
 const inside = (r: DOMRect, x: number, y: number) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
@@ -63,18 +63,20 @@ function target(x: number, y: number, id: string): Hot | null {
     const next = [...list.querySelectorAll<HTMLElement>('[data-tab]')].find(t => t.dataset.tab !== id && t.dataset.tab !== 'stream' && x < left + t.offsetLeft + t.offsetWidth / 2)
     return { pane: +bar.dataset.strip!, zone: 'tabs', before: next?.dataset.tab ?? null }
   }
-  for (const body of document.querySelectorAll<HTMLElement>('[data-body]')) {
-    const r = body.getBoundingClientRect(); if (!inside(r, x, y)) continue
-    return { pane: +body.dataset.body!, zone: UI.panes.length === 1 && wide() && id !== 'stream' && x > r.left + r.width * 0.6 ? 'side' : 'here' }
-  }
+  // The split zone is measured on the whole work area: the pane itself shrinks when the preview opens, so measuring
+  // the pane would flip the answer on every move. Once in, it takes a clear move back to leave.
+  const m = document.querySelector('main')!.getBoundingClientRect()
+  if (UI.panes.length === 1 && wide() && id !== 'stream' && inside(m, x, y) && x > m.left + m.width * (hot?.zone === 'side' ? 0.5 : 0.62)) return { pane: 0, zone: 'side' }
+  for (const body of document.querySelectorAll<HTMLElement>('[data-body]'))
+    if (inside(body.getBoundingClientRect(), x, y)) return { pane: +body.dataset.body!, zone: 'here' }
   return null
 }
 const dragProps = (id: string) => ({
   onPointerDown: (e: React.PointerEvent) => {
     if (e.button !== 0 || e.pointerType === 'touch') return // touch scrolls; on a phone the same actions are in the menus
-    const x0 = e.clientX, y0 = e.clientY
+    const x0 = e.clientX, y0 = e.clientY, from = e.currentTarget as HTMLElement // read now: React clears currentTarget after the handler
     const move = (m: PointerEvent) => {
-      if (!drag) { if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return; drag = { id }; document.body.classList.add('dragging'); buzz() }
+      if (!drag) { if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return; drag = { id, w: clamp(from.closest('[data-tab]')?.getBoundingClientRect().width ?? 150, 90, 208) + 4 }; document.body.classList.add('dragging'); buzz() }
       at = [m.clientX, m.clientY]
       const g = document.getElementById('onward-ghost'); if (g) g.style.transform = `translate3d(${at[0] + 14}px, ${at[1] + 12}px, 0)`
       const h = target(m.clientX, m.clientY, id); if (!g || !sameHot(h, hot)) { hot = h; K.bump() }
@@ -377,12 +379,12 @@ function Tree() {
   const shown = UI.panes.map(p => p.on), flip = (k: string) => { if (UI.open[k]) delete UI.open[k]; else UI.open[k] = 1; keep() }
   const twist = (k: string, bold?: boolean) => ({ className: `${leaf} ${bold ? 'font-semibold' : 'text-mute'}`, 'aria-expanded': !!UI.open[k], onClick: () => flip(k) })
   const arrow = (k: string) => <span className={`grid size-4 shrink-0 place-items-center transition-transform [&>svg]:h-2.5 ${UI.open[k] ? 'rotate-90' : ''}`}>{I.chev}</span>
-  return <nav aria-label="Courses" className="space-y-0.5">
-    <button className={`${leaf} font-semibold ${shown.includes('stream') ? 'bg-tint text-accent' : ''}`} onClick={() => open('stream')}><span className="grid size-4 place-items-center [&>svg]:size-4">{I.now}</span>Stream<span className="ml-auto text-[13px] text-mute">{K.queue().length}</span></button>
-    <p className="px-2 pt-4 pb-1 text-[13px] font-semibold text-mute">Courses</p>
+  return <nav aria-label="Courses" className="space-y-2">
+    <GlassCard className="rounded-2xl p-1"><button className={`${leaf} font-semibold ${shown.includes('stream') ? 'bg-tint text-accent' : ''}`} onClick={() => open('stream')}><span className="grid size-4 place-items-center [&>svg]:size-4">{I.now}</span>Stream<span className="ml-auto text-[13px] text-mute">{K.queue().length}</span></button></GlassCard>
+    <p className="px-3 pt-2 text-[13px] font-semibold text-mute">Courses</p>
     {X.COURSES.map(c => {
       const mine = X.TASKS.filter(t => t.c === c.id && t.mod !== 'read' && K.state(t) === 'todo').length
-      return <div key={c.id}>
+      return <GlassCard key={c.id} className="rounded-2xl p-1">
         <button {...twist('c' + c.id, true)} {...dragProps('course-' + c.id)} {...ctx('course-' + c.id)}>{arrow('c' + c.id)}<span className="min-w-0 flex-1 truncate">{c.name}</span>{mine > 0 && <span className="shrink-0 rounded-full bg-tint px-1.5 text-[13px] text-accent">{mine}</span>}</button>
         <Fold open={!!UI.open['c' + c.id]}><div className="ml-3 border-l border-line pl-1">
           <button className={`${leaf} ${shown.includes('course-' + c.id) ? 'bg-tint text-accent' : ''}`} onClick={e => go('course-' + c.id, e)} onAuxClick={e => e.button === 1 && go('course-' + c.id, e)} {...dragProps('course-' + c.id)} {...ctx('course-' + c.id)}><span className="size-4" /><span className="truncate">Overview{c.grade ? ' · Grade ' + c.grade : ''}</span></button>
@@ -395,7 +397,7 @@ function Tree() {
               })}</div></Fold></div>
           })}
         </div></Fold>
-      </div>
+      </GlassCard>
     })}
   </nav>
 }
@@ -425,7 +427,7 @@ function Side() {
   return <aside className={`${UI.nav ? 'fixed inset-0 z-30 flex' : 'hidden'} min-h-0 flex-col gap-3 bg-bg p-3 lg:relative lg:flex`}>
     <Grip label="Resize the course list" className="absolute inset-y-0 -right-1.5 w-3" onMove={(x, _b, nudge) => { UI.side = clamp(nudge ? UI.side + nudge * 24 : x, 220, 560); K.bump() }} onReset={() => { UI.side = 320 }} />
     <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><Search /></div><GlassButton size="lg" className="w-12 !px-0 lg:hidden" aria-label="Close the course list" icon={I.close} onClick={() => { UI.nav = false; keep() }} /></div>
-    <div className="min-h-0 flex-1 overflow-auto rounded-3xl bg-surface p-2"><Tree /></div>
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-0.5"><Tree /></div>
     <div className="flex flex-wrap items-center gap-2">
       {K.LIVE && <><GlassButton size="sm" disabled={X.busy} onClick={K.refresh}>{X.busy ? 'Refreshing…' : 'Refresh'}</GlassButton><AiKey /><GlassButton size="sm" asChild><a href="/my/?classic=1">Classic</a></GlassButton></>}
       <GlassButton size="sm" onClick={() => { if (confirm('Clear your ticks, notes, drafts and picks on this device?')) K.reset() }}>Reset</GlassButton>
@@ -442,9 +444,10 @@ function PaneView({ p, n }: { p: Pane; n: number }) {
     <div data-strip={n} className={`flex h-12 items-center gap-1 border-b border-line px-2 transition-colors duration-200 ${over ? 'bg-tint' : 'bg-surface'}`}>
       <span className="shrink-0 lg:hidden"><GlassButton size="sm" className="w-8 !px-0" aria-label="Browse courses" icon={I.list} onClick={() => { UI.nav = true; keep() }} /></span>
       <div role="tablist" aria-label={'Open tabs, pane ' + (n + 1)} className="relative flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
-        {p.tabs.map(t => { const lifted = drag?.id === t, pushed = gapAt >= 0 && !lifted && t !== 'stream' && rest.indexOf(t) >= gapAt
-          return <span key={t} data-tab={t} {...dragProps(t)} {...ctx(t, n)} style={{ transform: pushed ? 'translateX(148px)' : undefined }}
-            className={`tap flex h-8 shrink-0 items-center overflow-hidden rounded-full text-[14px] font-semibold transition-[transform,max-width,opacity,background-color] duration-250 ease-glide [animation:tab-in_.22s_var(--ease-glide)] ${t === id ? 'bg-tint text-accent' : 'text-mute hover:bg-fill'} ${lifted ? 'max-w-0 opacity-0' : 'max-w-52'}`}>
+        {p.tabs.map(t => { const lifted = drag?.id === t, k = rest.indexOf(t), step = gapAt < 0 || lifted || t === 'stream' ? null : k - gapAt // 0 is the first tab after the gap
+          return <span key={t} data-tab={t} {...dragProps(t)} {...ctx(t, n)}
+            style={step == null ? undefined : { transform: step >= 0 ? `translateX(${drag!.w}px)` : step === -1 ? 'translateX(-6px)' : undefined, transitionDelay: Math.min(Math.abs(step >= 0 ? step : 0), 5) * 28 + 'ms' }}
+            className={`flex h-8 shrink-0 items-center overflow-hidden rounded-full text-[14px] font-semibold transition-[transform,scale,max-width,opacity,background-color] active:scale-[.97] ${step == null ? 'duration-250 ease-glide' : 'duration-350 ease-pop'} [animation:tab-in_.22s_var(--ease-glide)] ${t === id ? 'bg-tint text-accent' : 'text-mute hover:bg-fill'} ${lifted ? 'max-w-0 opacity-0' : 'max-w-52'}`}>
             <button role="tab" aria-selected={t === id} className="truncate py-1 pr-1 pl-3 last:pr-3" title={titleOf(t)} onClick={() => { p.on = t; UI.focus = n; keep() }} onAuxClick={e => { if (e.button === 1 && t !== 'stream') shut(n, t) }}>{titleOf(t) || 'Gone'}</button>
             {t !== 'stream' && <button aria-label={'Close ' + (titleOf(t) || 'tab')} className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-fill active:bg-line [&>svg]:size-3" onClick={() => shut(n, t)}>{I.close}</button>}
           </span> })}
