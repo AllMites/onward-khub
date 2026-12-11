@@ -44,16 +44,66 @@ const go = (id: string, e?: { ctrlKey: boolean; metaKey: boolean; button: number
 const itemOf = (id: string) => { for (const c of X.COURSES) { const i = c.items.find(x => x.id === id); if (i) return { c, i } } }
 const cmid = (u?: string) => (String(u || '').match(/[?&]id=(\d+)/) || [])[1]
 const titleOf = (id: string) => id === 'stream' ? 'Stream' : id.startsWith('task-') ? K.task(id.slice(5))?.title : id.startsWith('course-') ? K.course(+id.slice(7))?.name : itemOf(id.slice(5))?.i.title
-const finishTask = (t: Task) => { K.mark(t.id, 1); toast('Marked done', { description: t.title, action: { label: 'Undo', onAction: () => K.mark(t.id, null) } }) }
+const finishTask = (t: Task) => { buzz(); K.mark(t.id, 1); toast('Marked done', { description: t.title, action: { label: 'Undo', onAction: () => K.mark(t.id, null) } }) }
 
 // ---- direct handling: anything with an id can be dragged into a pane or onto the tab bar, and right-clicked ----
-let drag: { id: string } | null = null
+// Dragging is done with pointer events, not the browser's own drag and drop, so the app owns every frame of it:
+// a ghost follows the pointer, tabs move aside for it, and a pane slides over to show the split before the drop.
+type Hot = { pane: number; zone: 'tabs' | 'here' | 'side'; before?: string | null }
+let drag: { id: string } | null = null, hot: Hot | null = null, at = [0, 0], sizing = false
+const buzz = (ms = 8) => { try { navigator.vibrate?.(ms) } catch { /* no motor */ } } // a tick in the hand on phones that have one
+const sameHot = (a: Hot | null, b: Hot | null) => a?.pane === b?.pane && a?.zone === b?.zone && a?.before === b?.before
+const inside = (r: DOMRect, x: number, y: number) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+// Where a drop at this point would land. Read from layout, so a framed K-Hub page under the pointer does not matter.
+function target(x: number, y: number, id: string): Hot | null {
+  for (const bar of document.querySelectorAll<HTMLElement>('[data-strip]')) {
+    if (!inside(bar.getBoundingClientRect(), x, y)) continue
+    const list = bar.querySelector<HTMLElement>('[role=tablist]')!, left = list.getBoundingClientRect().left - list.scrollLeft
+    // offsetLeft is the resting place of a tab: tabs already pushed aside must not move the answer, or it flickers
+    const next = [...list.querySelectorAll<HTMLElement>('[data-tab]')].find(t => t.dataset.tab !== id && t.dataset.tab !== 'stream' && x < left + t.offsetLeft + t.offsetWidth / 2)
+    return { pane: +bar.dataset.strip!, zone: 'tabs', before: next?.dataset.tab ?? null }
+  }
+  for (const body of document.querySelectorAll<HTMLElement>('[data-body]')) {
+    const r = body.getBoundingClientRect(); if (!inside(r, x, y)) continue
+    return { pane: +body.dataset.body!, zone: UI.panes.length === 1 && wide() && id !== 'stream' && x > r.left + r.width * 0.6 ? 'side' : 'here' }
+  }
+  return null
+}
 const dragProps = (id: string) => ({
-  draggable: true,
-  // The page changes a beat after the drag starts: changing it in the same tick makes Chrome cancel the drag.
-  onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', titleOf(id) || id); e.dataTransfer.effectAllowed = 'move'; drag = { id }; setTimeout(K.bump) },
-  onDragEnd: () => { drag = null; K.bump() },
+  onPointerDown: (e: React.PointerEvent) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return // touch scrolls; on a phone the same actions are in the menus
+    const x0 = e.clientX, y0 = e.clientY
+    const move = (m: PointerEvent) => {
+      if (!drag) { if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return; drag = { id }; document.body.classList.add('dragging'); buzz() }
+      at = [m.clientX, m.clientY]
+      const g = document.getElementById('onward-ghost'); if (g) g.style.transform = `translate3d(${at[0] + 14}px, ${at[1] + 12}px, 0)`
+      const h = target(m.clientX, m.clientY, id); if (!g || !sameHot(h, hot)) { hot = h; K.bump() }
+    }
+    const end = (drop: boolean) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', stop); removeEventListener('keydown', key, true)
+      if (!drag) return
+      const h = hot; drag = null; hot = null; document.body.classList.remove('dragging')
+      const swallow = (c: Event) => { c.stopPropagation(); c.preventDefault() } // the click that follows a drag is not a click
+      addEventListener('click', swallow, { capture: true, once: true }); setTimeout(() => removeEventListener('click', swallow, true), 60)
+      if (drop && h) { buzz(12); place(id, h.zone === 'side' ? 1 : h.pane, h.zone === 'tabs' ? h.before ?? undefined : undefined) } else K.bump()
+    }
+    const up = () => end(true), stop = () => end(false), key = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.stopPropagation(); end(false) } }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', stop); addEventListener('keydown', key, true)
+  },
 })
+const Ghost = () => <div id="onward-ghost" aria-hidden style={{ transform: `translate3d(${at[0] + 14}px, ${at[1] + 12}px, 0)` }} className="pointer-events-none fixed top-0 left-0 z-50">
+  <div className={`flex h-9 max-w-60 items-center rounded-full border bg-surface px-4 text-[14px] font-semibold shadow-2xl transition-[border-color,scale] duration-150 ease-pop [animation:ghost-in_.2s_var(--ease-pop)] ${hot ? 'scale-105 border-accent text-accent' : 'border-line'}`}><span className="truncate">{titleOf(drag!.id)}</span></div>
+</div>
+// Opens and closes by sliding. Children are only in the page while open or on their way out.
+function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+  const [show, setShow] = useState(open), [full, setFull] = useState(open)
+  useEffect(() => {
+    if (open) { setShow(true); const r = requestAnimationFrame(() => requestAnimationFrame(() => setFull(true))); return () => cancelAnimationFrame(r) }
+    setFull(false); const t = setTimeout(() => setShow(false), 260); return () => clearTimeout(t)
+  }, [open])
+  if (!show) return null
+  return <div className={`grid transition-[grid-template-rows,opacity] duration-250 ease-glide ${full ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}><div className="min-h-0 overflow-hidden">{children}</div></div>
+}
 let menu: { x: number; y: number; id: string; pane?: number } | null = null
 const ctx = (id: string, pane?: number) => ({ onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); menu = { x: e.clientX, y: e.clientY, id, pane }; K.bump() } })
 type Entry = [label: string, run: () => void] | null // null draws a divider
@@ -99,7 +149,7 @@ function Menu() {
     if (e.key === 'ArrowDown') { e.preventDefault(); b[(i + 1) % b.length]?.focus() }
     if (e.key === 'ArrowUp') { e.preventDefault(); b[(i - 1 + b.length) % b.length]?.focus() }
   }
-  return <div id="onward-menu" role="menu" aria-label={titleOf(m.id)} onKeyDown={key} onContextMenu={e => e.preventDefault()} style={{ left: at.x, top: at.y }} className="fixed z-50 min-w-52 rounded-2xl border border-line bg-surface p-1.5 shadow-2xl">
+  return <div id="onward-menu" role="menu" aria-label={titleOf(m.id)} onKeyDown={key} onContextMenu={e => e.preventDefault()} style={{ left: at.x, top: at.y }} className="fixed z-50 min-w-52 origin-top-left rounded-2xl border border-line bg-surface p-1.5 shadow-2xl [animation:menu-in_.16s_var(--ease-glide)]">
     <p className="max-w-64 truncate px-3 pt-1 pb-1.5 text-[13px] font-semibold text-mute">{titleOf(m.id)}</p>
     {entries(m).map((e, i) => e ? <button key={i} role="menuitem" className="flex min-h-9 w-full items-center rounded-lg px-3 text-left text-[15px] hover:bg-fill focus-visible:bg-fill focus-visible:outline-none" onClick={() => { close(); e[1]() }}>{e[0]}</button> : <hr key={i} className="my-1 border-line" />)}
   </div>
@@ -109,9 +159,9 @@ function Grip({ label, onMove, onReset, className, style }: { label: string; onM
   const box = (e: { currentTarget: HTMLElement }) => e.currentTarget.parentElement!.getBoundingClientRect()
   return <div role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0} style={style}
     className={`group z-10 hidden cursor-col-resize touch-none place-items-center outline-none lg:grid ${className}`}
-    onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault() }}
+    onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); sizing = true; K.bump() }}
     onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onMove(e.clientX, box(e)) }}
-    onPointerUp={keep} onDoubleClick={() => { onReset(); keep() }}
+    onPointerUp={() => { sizing = false; keep() }} onDoubleClick={() => { onReset(); keep() }}
     onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); onMove(0, box(e), e.key === 'ArrowLeft' ? -1 : 1); keep() } }}>
     <i className="h-10 w-1 rounded-full bg-line transition-colors group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent" />
   </div>
@@ -162,12 +212,12 @@ function TaskRow({ t, withCourse = true }: { t: Task; withCourse?: boolean }) {
   const sub = [st === 'done' ? (grade ? 'Grade: ' + grade : 'Done') : t.due ? d.text : K.minsLeft(t) + ' min left', withCourse && c?.name].filter(Boolean).join(' · ')
   return <div className={`${row} transition-colors hover:bg-fill/50`} {...dragProps(to)} {...ctx(to)}>
     {st === 'todo' && <button aria-label={'Mark done: ' + t.title} title="Mark done" onClick={() => finishTask(t)} className="group/tick grid size-7 shrink-0 place-items-center rounded-full border-2 border-mute text-transparent transition-colors hover:border-good hover:text-good active:bg-good active:text-white">{I.check}</button>}
-    <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={e => go(to, e)} onAuxClick={e => e.button === 1 && go(to, e)}><Mono c={c} /><Label title={t.title} sub={sub} soon={st !== 'done' && d.soon} /></button>
+    <button className="tap flex min-w-0 flex-1 items-center gap-3 text-left" onClick={e => go(to, e)} onAuxClick={e => e.button === 1 && go(to, e)}><Mono c={c} /><Label title={t.title} sub={sub} soon={st !== 'done' && d.soon} /></button>
     {st === 'unknown' ? <span className="flex shrink-0 gap-2"><Chip on onClick={() => K.mark(t.id, 1)}>Done</Chip><Chip onClick={() => K.mark(t.id, 0)}>To do</Chip></span>
       : st === 'todo' ? <Pin t={t} /> : X.S.done[t.id] === 1 ? <Chip onClick={() => K.mark(t.id, null)}>Undo</Chip> : null}
   </div>
 }
-const Chip = ({ on, ...p }: { on?: boolean } & React.ComponentProps<'button'>) => <button {...p} className={`min-h-9 rounded-full px-3.5 text-[15px] font-semibold ${on ? 'bg-tint text-accent' : 'bg-fill'}`} />
+const Chip = ({ on, ...p }: { on?: boolean } & React.ComponentProps<'button'>) => <button {...p} className={`tap min-h-9 rounded-full px-3.5 text-[15px] font-semibold ${on ? 'bg-tint text-accent' : 'bg-fill'}`} />
 const TaskList = ({ tasks, withCourse }: { tasks: Task[]; withCourse?: boolean }) => <Panel>{tasks.map(t => <TaskRow key={t.id} t={t} withCourse={withCourse} />)}</Panel>
 
 // ---- Stream: the home tab. A suggestion, the week, then every piece of work. Nothing here moves the student on by itself. ----
@@ -262,8 +312,8 @@ function TaskPage({ id }: { id: string }) {
     {a && <Panel className="mb-3 p-5">{a.sum}</Panel>}
     {!done && <><Timer /><p className="mt-2 px-1 text-[15px] text-mute">{K.pace(t)}</p></>}
     <H2>Steps</H2>
-    <Panel>{st.map((s, i) => { const on = !!X.S.ticks[t.id + ':' + i]; return <button key={i} className={row} aria-pressed={on} onClick={() => K.tick(t, i)}>
-      <span className={`grid size-6 shrink-0 place-items-center rounded-full ${on ? 'bg-accent text-white' : 'border-2 border-mute text-transparent'}`}>{I.check}</span>
+    <Panel>{st.map((s, i) => { const on = !!X.S.ticks[t.id + ':' + i]; return <button key={i} className={row} aria-pressed={on} onClick={() => { buzz(); K.tick(t, i) }}>
+      <span key={on ? 'on' : 'off'} className={`grid size-6 shrink-0 place-items-center rounded-full ${on ? 'bg-accent text-white [animation:pop_.3s_var(--ease-pop)]' : 'border-2 border-mute text-transparent'}`}>{I.check}</span>
       <Label title={s[0]} sub={i === n ? 'You are here' : undefined} /><span className="shrink-0 text-[15px] text-mute">{s[1]} min</span></button> })}</Panel>
     {st.some(s => s[2]) && <div className="mt-3 flex flex-wrap gap-2">{st.filter(s => s[2]).map(s => <Chip key={s[2]} onClick={() => open('item-' + cmid(s[2]), true)}>Open: {s[0]}</Chip>)}</div>}
     {a?.watch.length ? <><H2>Watch out</H2><Panel>{a.watch.map((w, i) => <div key={i} className={row}>{w}</div>)}</Panel></> : null}
@@ -322,7 +372,7 @@ function Viewer({ id }: { id: string }) {
 }
 
 // ---- sidebar: search, the stream, and every course as a tree down to each item ----
-const leaf = 'flex min-h-9 w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[15px] leading-5 transition-colors hover:bg-fill active:bg-fill'
+const leaf = 'tap flex min-h-9 w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[15px] leading-5 transition-colors hover:bg-fill active:bg-fill'
 function Tree() {
   const shown = UI.panes.map(p => p.on), flip = (k: string) => { if (UI.open[k]) delete UI.open[k]; else UI.open[k] = 1; keep() }
   const twist = (k: string, bold?: boolean) => ({ className: `${leaf} ${bold ? 'font-semibold' : 'text-mute'}`, 'aria-expanded': !!UI.open[k], onClick: () => flip(k) })
@@ -334,17 +384,17 @@ function Tree() {
       const mine = X.TASKS.filter(t => t.c === c.id && t.mod !== 'read' && K.state(t) === 'todo').length
       return <div key={c.id}>
         <button {...twist('c' + c.id, true)} {...dragProps('course-' + c.id)} {...ctx('course-' + c.id)}>{arrow('c' + c.id)}<span className="min-w-0 flex-1 truncate">{c.name}</span>{mine > 0 && <span className="shrink-0 rounded-full bg-tint px-1.5 text-[13px] text-accent">{mine}</span>}</button>
-        {UI.open['c' + c.id] && <div className="ml-3 border-l border-line pl-1">
+        <Fold open={!!UI.open['c' + c.id]}><div className="ml-3 border-l border-line pl-1">
           <button className={`${leaf} ${shown.includes('course-' + c.id) ? 'bg-tint text-accent' : ''}`} onClick={e => go('course-' + c.id, e)} onAuxClick={e => e.button === 1 && go('course-' + c.id, e)} {...dragProps('course-' + c.id)} {...ctx('course-' + c.id)}><span className="size-4" /><span className="truncate">Overview{c.grade ? ' · Grade ' + c.grade : ''}</span></button>
           {c.sections.map(s => {
             const items = c.items.filter(i => i.sec === s.id && i.mod !== 'label'), k = 's' + c.id + '-' + s.id; if (!items.length) return null
             return <div key={s.id}><button {...twist(k)}>{arrow(k)}<span className="truncate">{s.title}</span><span className="ml-auto shrink-0 text-[13px]">{items.length}</span></button>
-              {UI.open[k] && <div className="ml-3 border-l border-line pl-1">{items.map(i => {
+              <Fold open={!!UI.open[k]}><div className="ml-3 border-l border-line pl-1">{items.map(i => {
                 const t = K.task(i.id), to = t ? 'task-' + t.id : 'item-' + i.id
                 return <button key={i.id} className={`${leaf} ${shown.includes(to) ? 'bg-tint text-accent' : ''}`} title={i.title} onClick={e => go(to, e)} onAuxClick={e => e.button === 1 && go(to, e)} {...dragProps(to)} {...ctx(to)}><Marker m={K.markOf(i)} /><span className="truncate">{i.title}</span></button>
-              })}</div>}</div>
+              })}</div></Fold></div>
           })}
-        </div>}
+        </div></Fold>
       </div>
     })}
   </nav>
@@ -384,30 +434,29 @@ function Side() {
   </aside>
 }
 function PaneView({ p, n }: { p: Pane; n: number }) {
-  const id = p.on, frame = id.startsWith('item-') && K.LIVE, [hot, setHot] = useState('')
-  const drop = (e: React.DragEvent, before?: string) => { e.preventDefault(); e.stopPropagation(); if (drag) place(drag.id, hot === 'side' ? 1 : n, before); drag = null; setHot(''); K.bump() }
-  const other = UI.panes.length > 1
-  return <section onPointerDownCapture={() => { if (UI.focus !== n) { UI.focus = n; keep() } }} className={`${n === UI.focus ? 'grid' : 'hidden lg:grid'} min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-3xl border transition-colors ${n === UI.focus && other ? 'border-accent' : 'border-line'}`}>
-    <div className="flex h-12 items-center gap-1 border-b border-line bg-surface px-2" onDragOver={e => { if (drag) e.preventDefault() }} onDrop={e => drop(e)}>
+  const id = p.on, frame = id.startsWith('item-') && K.LIVE, other = UI.panes.length > 1
+  // While a tab is dragged over this bar, the tabs after the landing place step aside to show the gap.
+  const rest = p.tabs.filter(t => t !== drag?.id && t !== 'stream'), over = hot?.zone === 'tabs' && hot.pane === n
+  const gapAt = over ? (hot!.before ? rest.indexOf(hot!.before) : rest.length) : -1, here = hot?.zone === 'here' && hot.pane === n
+  return <section onPointerDownCapture={() => { if (UI.focus !== n) { UI.focus = n; keep() } }} className={`${n === UI.focus ? 'grid' : 'hidden lg:grid'} min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-3xl border transition-[border-color,box-shadow] duration-200 ease-glide ${here || over ? 'border-accent shadow-[inset_0_0_0_2px_var(--color-accent)]' : n === UI.focus && other ? 'border-accent' : 'border-line'}`}>
+    <div data-strip={n} className={`flex h-12 items-center gap-1 border-b border-line px-2 transition-colors duration-200 ${over ? 'bg-tint' : 'bg-surface'}`}>
       <span className="shrink-0 lg:hidden"><GlassButton size="sm" className="w-8 !px-0" aria-label="Browse courses" icon={I.list} onClick={() => { UI.nav = true; keep() }} /></span>
-      <div role="tablist" aria-label={'Open tabs, pane ' + (n + 1)} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-        {p.tabs.map(t => <span key={t} {...dragProps(t)} {...ctx(t, n)} onDragOver={e => { if (drag && drag.id !== t) { e.preventDefault(); setHot('tab:' + t) } }} onDragLeave={() => setHot('')} onDrop={e => drop(e, t)}
-          className={`flex h-8 max-w-52 shrink-0 items-center rounded-full text-[14px] font-semibold transition-colors ${t === id ? 'bg-tint text-accent' : 'text-mute hover:bg-fill'} ${hot === 'tab:' + t ? 'shadow-[-3px_0_0_var(--color-accent)]' : ''} ${drag?.id === t ? 'opacity-40' : ''}`}>
-          <button role="tab" aria-selected={t === id} className="truncate py-1 pr-1 pl-3 last:pr-3" title={titleOf(t)} onClick={() => { p.on = t; UI.focus = n; keep() }} onAuxClick={e => { if (e.button === 1 && t !== 'stream') shut(n, t) }}>{titleOf(t) || 'Gone'}</button>
-          {t !== 'stream' && <button aria-label={'Close ' + (titleOf(t) || 'tab')} className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-fill active:bg-line [&>svg]:size-3" onClick={() => shut(n, t)}>{I.close}</button>}
-        </span>)}
+      <div role="tablist" aria-label={'Open tabs, pane ' + (n + 1)} className="relative flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
+        {p.tabs.map(t => { const lifted = drag?.id === t, pushed = gapAt >= 0 && !lifted && t !== 'stream' && rest.indexOf(t) >= gapAt
+          return <span key={t} data-tab={t} {...dragProps(t)} {...ctx(t, n)} style={{ transform: pushed ? 'translateX(148px)' : undefined }}
+            className={`tap flex h-8 shrink-0 items-center overflow-hidden rounded-full text-[14px] font-semibold transition-[transform,max-width,opacity,background-color] duration-250 ease-glide [animation:tab-in_.22s_var(--ease-glide)] ${t === id ? 'bg-tint text-accent' : 'text-mute hover:bg-fill'} ${lifted ? 'max-w-0 opacity-0' : 'max-w-52'}`}>
+            <button role="tab" aria-selected={t === id} className="truncate py-1 pr-1 pl-3 last:pr-3" title={titleOf(t)} onClick={() => { p.on = t; UI.focus = n; keep() }} onAuxClick={e => { if (e.button === 1 && t !== 'stream') shut(n, t) }}>{titleOf(t) || 'Gone'}</button>
+            {t !== 'stream' && <button aria-label={'Close ' + (titleOf(t) || 'tab')} className="grid size-7 shrink-0 place-items-center rounded-full hover:bg-fill active:bg-line [&>svg]:size-3" onClick={() => shut(n, t)}>{I.close}</button>}
+          </span> })}
       </div>
       {id !== 'stream' && id && <span className="hidden shrink-0 lg:block"><GlassButton size="sm" className="w-8 !px-0" aria-label={other ? 'Move this tab to the other side' : 'Open this tab beside'} icon={I.split} onClick={() => place(id, n ? 0 : 1)} /></span>}
     </div>
-    <div className="relative min-h-0">
-      {frame ? <Viewer key={id} id={id.slice(5)} /> : <div key={id} className="absolute inset-0 overflow-auto"><div className="mx-auto max-w-2xl px-4 pt-6 pb-16">
+    <div data-body={n} className="relative min-h-0">
+      {frame ? <Viewer key={id} id={id.slice(5)} /> : <div key={id} className="absolute inset-0 overflow-auto [animation:rise_.24s_var(--ease-glide)]"><div className="mx-auto max-w-2xl px-4 pt-6 pb-16">
         {id === 'stream' ? <Stream /> : id.startsWith('task-') ? <TaskPage id={id.slice(5)} /> : id.startsWith('course-') ? <CoursePage id={+id.slice(7)} /> : id.startsWith('item-') ? <Viewer id={id.slice(5)} /> : <Panel className="p-5 text-mute">Pick something from the course list.</Panel>}
       </div></div>}
-      {/* While something is dragged, a sheet covers the pane (a framed K-Hub page would swallow the drop) and shows where it will land. */}
-      {drag && <div className="absolute inset-0 z-20" onDragLeave={() => setHot('')} onDrop={e => drop(e)}
-        onDragOver={e => { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setHot(!other && wide() && drag!.id !== 'stream' && e.clientX > r.left + r.width * 0.6 ? 'side' : 'here') }}>
-        {(hot === 'side' || hot === 'here') && <div className={`pointer-events-none absolute inset-y-2 grid place-items-center rounded-2xl border-2 border-accent bg-tint/70 font-semibold text-accent ${hot === 'side' ? 'right-2 left-[60%]' : 'inset-x-2'}`}>{hot === 'side' ? 'Open beside' : 'Open here'}</div>}
-      </div>}
+      {/* While something is dragged, a sheet covers the pane: a framed K-Hub page would swallow the pointer. */}
+      {drag && <div className={`absolute inset-0 z-20 grid place-items-center transition-colors duration-200 ${here ? 'bg-tint/70' : ''}`}>{here && <span className="rounded-full bg-accent px-4 py-1.5 text-[15px] font-semibold text-white [animation:ghost-in_.2s_var(--ease-pop)]">Open here</span>}</div>}
     </div>
   </section>
 }
@@ -417,17 +466,22 @@ export default function App() {
     const f = () => { const h = location.hash.slice(1); if (/^(task|course|item)-/.test(h)) { open(h); history.replaceState(null, '', location.pathname + location.search) } }
     f(); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f)
   }, [])
-  const off = !X.online || X.stale, at = X.syncedAt ? new Date(X.syncedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '', two = UI.panes.length > 1
+  const off = !X.online || X.stale, at_ = X.syncedAt ? new Date(X.syncedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '', two = UI.panes.length > 1
+  // Dragging toward the right edge slides the pane over and shows the place the thing will take, before the drop.
+  const preview = !two && hot?.zone === 'side', cols = two ? [UI.split, 1 - UI.split] : preview ? [0.6, 0.4] : [1, 0]
   return <>
     <div className="grid h-dvh grid-cols-1 lg:grid-cols-[var(--side)_minmax(0,1fr)]" style={{ '--side': UI.side + 'px' } as React.CSSProperties}>
       <Side />
-      <main className={`relative grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-3 lg:pl-0 ${two ? 'lg:grid-cols-[minmax(0,var(--a))_minmax(0,var(--b))]' : ''}`} style={{ '--a': UI.split + 'fr', '--b': 1 - UI.split + 'fr' } as React.CSSProperties}>
-        {UI.panes.map((p, n) => <PaneView key={n} p={p} n={n} />)}
-        {two && <Grip label="Resize the two panes" className="absolute inset-y-3 w-3" style={{ left: `calc((100% - 24px) * ${UI.split})` }} onMove={(x, b, nudge) => { UI.split = clamp(nudge ? UI.split + nudge * 0.04 : (x - b.left) / (b.width - 24), 0.25, 0.75); K.bump() }} onReset={() => { UI.split = 0.5 }} />}
+      <main className={`relative grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] p-3 lg:grid-cols-[var(--a)_var(--b)] lg:pl-0 ${sizing ? '' : 'lg:transition-[grid-template-columns] lg:duration-300 lg:ease-glide'}`} style={{ '--a': cols[0] + 'fr', '--b': cols[1] + 'fr' } as React.CSSProperties}>
+        <PaneView p={UI.panes[0]} n={0} />
+        {two ? <div className="grid min-h-0 min-w-0 lg:pl-3"><PaneView p={UI.panes[1]} n={1} /></div>
+          : preview ? <div className="hidden min-h-0 min-w-0 lg:grid lg:pl-3"><div className="grid min-w-0 place-content-center gap-1 overflow-hidden rounded-3xl border-2 border-dashed border-accent bg-tint/60 p-4 text-center text-accent"><span className="text-[15px] font-semibold">Opens beside</span><span className="truncate text-[20px] font-bold">{titleOf(drag!.id)}</span></div></div> : null}
+        {two && <Grip label="Resize the two panes" className="absolute inset-y-3 w-3" style={{ left: `calc((100% - 12px) * ${UI.split})` }} onMove={(x, b, nudge) => { UI.split = clamp(nudge ? UI.split + nudge * 0.04 : (x - b.left) / (b.width - 12), 0.25, 0.75); K.bump() }} onReset={() => { UI.split = 0.5 }} />}
       </main>
     </div>
+    {drag && <Ghost />}
     {menu && <Menu key={menu.x + ':' + menu.y + menu.id} />}
-    {off && <span role="status" className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-2xl bg-bad px-4 py-2.5 text-[15px] font-semibold text-white">{X.stale === 'signin' ? 'Signed out of K-Hub. Showing your saved copy' : 'Offline. ' + (at ? 'Showing copy from ' + at : 'Your work is kept')}</span>}
+    {off && <span role="status" className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-2xl bg-bad px-4 py-2.5 text-[15px] font-semibold text-white">{X.stale === 'signin' ? 'Signed out of K-Hub. Showing your saved copy' : 'Offline. ' + (at_ ? 'Showing copy from ' + at_ : 'Your work is kept')}</span>}
     <GlassToaster side="top" align="end" />
   </>
 }

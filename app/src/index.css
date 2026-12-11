@@ -5,6 +5,8 @@
   --color-bg: #f2f2f7; --color-surface: #fff; --color-ink: #000; --color-mute: #6e6e73; --color-line: rgba(60,60,67,.16);
   --color-fill: #e5e5ea; --color-accent: #0071e3; --color-tint: #e3efff; --color-good: #248a3d; --color-warn: #b25000;
   --color-bad: #d70015; --color-bad-tint: #ffe5e7;
+  /* Motion: glide settles without bounce (layout, fades). pop overshoots a touch (pick up, tick, land). */
+  --ease-glide: cubic-bezier(0.16, 1, 0.3, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -25,6 +27,14 @@ button { cursor: pointer; }
 .prose ul { list-style: disc; padding-left: 22px; } .prose ol { list-style: decimal; padding-left: 22px; }
 .prose a { color: var(--color-accent); } .prose h3 { font-weight: 700; } .prose img { max-width: 100%; height: auto; border-radius: 10px; }
 .prose table { display: block; overflow-x: auto; } .prose td, .prose th { border: 1px solid var(--color-line); padding: 4px 8px; }
+/* Touch feedback: a thing gives a little under the pointer. */
+.tap { transition: scale .14s var(--ease-glide), background-color .15s; } .tap:active { scale: .97; }
+body.dragging { user-select: none; cursor: grabbing; } body.dragging * { cursor: grabbing !important; }
+@keyframes rise { from { opacity: 0; translate: 0 6px; } }
+@keyframes tab-in { from { opacity: 0; max-width: 0; scale: .9; } }
+@keyframes menu-in { from { opacity: 0; scale: .94; } }
+@keyframes ghost-in { from { opacity: 0; scale: .8; } }
+@keyframes pop { from { scale: .5; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 /* K-Hub's file-type icons have no size of their own, so they would fill the column. */
 .prose img[src*="/theme/image.php"], .prose img[src*="/pix/"] { display: inline; width: 24px; height: 24px; vertical-align: -5px; border-radius: 0; }
