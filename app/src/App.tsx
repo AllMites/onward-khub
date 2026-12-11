@@ -45,7 +45,7 @@ const go = (id: string, e?: { ctrlKey: boolean; metaKey: boolean; button: number
 const itemOf = (id: string) => { for (const c of X.COURSES) { const i = c.items.find(x => x.id === id); if (i) return { c, i } } }
 const cmid = (u?: string) => (String(u || '').match(/[?&]id=(\d+)/) || [])[1]
 const docOf = (id: string): [string, string] | undefined => { const [f, n] = id.slice(4).split('.'); return f[0] === 'a' ? X.D[f.slice(1)]?.files?.[+n] as [string, string] | undefined : X.F[f]?.[+n] } // one file inside a K-Hub folder: doc-<folder>.<n>
-const framed = (id: string) => K.LIVE && (id.startsWith('doc-') || (id.startsWith('item-') && itemOf(id.slice(5))?.i.mod !== 'folder'))
+const framed = (id: string) => K.LIVE && (id.startsWith('doc-') || (id.startsWith('item-') && itemOf(id.slice(5))?.i.mod !== 'folder' && !K.task(id.slice(5))))
 const titleOf = (id: string) => id === 'stream' ? 'Stream' : id.startsWith('doc-') ? docOf(id)?.[0] : id.startsWith('task-') ? K.task(id.slice(5))?.title : id.startsWith('course-') ? K.course(+id.slice(7))?.name : itemOf(id.slice(5))?.i.title
 const finishTask = (t: Task) => { buzz(); K.mark(t.id, 1); toast('Marked done', { description: t.title, action: { label: 'Undo', onAction: () => K.mark(t.id, null) } }) }
 
@@ -323,6 +323,7 @@ function TaskPage({ id }: { id: string }) {
     {st.some(s => s[2]) && <div className="mt-3 flex flex-wrap gap-2">{st.filter(s => s[2]).map(s => <Chip key={s[2]} onClick={() => open('item-' + cmid(s[2]), true)}>Open: {s[0]}</Chip>)}</div>}
     {a?.watch.length ? <><H2>Watch out</H2><Panel>{a.watch.map((w, i) => <div key={i} className={row}>{w}</div>)}</Panel></> : null}
     <Brief t={t} />
+    <Rubric t={t} />
     <H2>Notes</H2>
     <Panel><textarea key={t.id} aria-label="Notes" defaultValue={X.S.notes[t.id] || ''} onInput={e => { X.S.notes[t.id] = e.currentTarget.value; K.save(true) }} placeholder="Think here. Every keystroke is kept on this device." className="block min-h-32 w-full resize-y bg-transparent p-4 outline-none" /></Panel>
     <Hand t={t} list={a?.hand || t.hand} />
@@ -332,6 +333,29 @@ function TaskPage({ id }: { id: string }) {
       {t.url && <a className="block py-2 text-center text-accent" href={t.url} target="_blank" rel="noopener">Open on K-Hub in a new tab</a>}
     </div>
   </>
+}
+// What the work is graded on. One row per thing; open it to read every level. The level the teacher gave is marked.
+function Rubric({ t }: { t: Task }) {
+  const r = X.D[t.id]?.rubric, [open, setOpen] = useState<Record<number, boolean>>({})
+  if (!r?.length) return null
+  const max = (c: K.Crit) => Math.max(...c.levels.map(l => l.pts)), got = (c: K.Crit) => c.levels.find(l => l.on)
+  const total = r.reduce((s, c) => s + max(c), 0), graded = r.some(got), mine = r.reduce((s, c) => s + (got(c)?.pts ?? 0), 0), all = r.every((_, i) => open[i])
+  return <><div className="flex items-end gap-2"><div className="min-w-0 flex-1"><H2 note={graded ? `You got ${mine} of ${total} points` : `${r.length} things you are graded on, ${total} points in all`}>Rubric</H2></div>
+    <button className="tap mb-2 shrink-0 rounded-full px-3 py-1 text-[14px] font-semibold text-accent hover:bg-fill" onClick={() => setOpen(all ? {} : Object.fromEntries(r.map((_, i) => [i, true])))}>{all ? 'Close all' : 'Open all'}</button></div>
+    <Panel>{r.map((c, i) => { const g = got(c), on = !!open[i], best = c.levels.reduce((a, b) => b.pts > a.pts ? b : a)
+      return <div key={i} className="border-b border-line last:border-b-0">
+        <button className="tap flex min-h-[60px] w-full items-start gap-3 px-4 py-3 text-left hover:bg-fill" aria-expanded={on} onClick={() => setOpen({ ...open, [i]: !on })}>
+          <span className={`mt-1 grid size-4 shrink-0 place-items-center text-mute transition-transform duration-200 ease-glide [&>svg]:h-2.5 ${on ? 'rotate-90' : ''}`}>{I.chev}</span>
+          <span className="min-w-0 flex-1"><span className="block font-semibold">{c.name}</span>
+            {!on && <span className="line-clamp-2 text-[14px] leading-5 text-mute">{g ? g.text : best.text && 'Full marks: ' + best.text}</span>}</span>
+          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[14px] font-semibold tabular-nums ${g ? 'bg-tint text-accent' : 'bg-fill'}`}>{g ? g.pts + ' / ' + max(c) : max(c) + ' pts'}</span>
+        </button>
+        <Fold open={on}><div className="space-y-1.5 pr-4 pb-4 pl-11">
+          {[...c.levels].sort((a, b) => b.pts - a.pts).map((l, k) => <div key={k} className={`flex gap-3 rounded-xl px-3 py-2 text-[15px] leading-[22px] ${l.on ? 'bg-tint' : 'bg-fill/50'}`}>
+            <span className={`w-7 shrink-0 text-right font-bold tabular-nums ${l.on ? 'text-accent' : ''}`}>{l.pts}</span><span className={l.on ? '' : 'text-mute'}>{l.text || 'No description'}{l.on && <span className="ml-2 font-semibold text-accent">Yours</span>}</span></div>)}
+          {c.note && <p className="rounded-xl border border-line px-3 py-2 text-[15px] leading-[22px]"><span className="font-semibold">Teacher: </span>{c.note}</p>}
+        </div></Fold>
+      </div> })}</Panel></>
 }
 // Long text shows its first screenful, then the rest on request.
 function Clamp({ children }: { children: ReactNode }) {
@@ -399,6 +423,7 @@ function Hand({ t, list }: { t: Task; list?: string[] }) {
 // ---- any other K-Hub activity (page, file, quiz, forum): K-Hub's own page, framed inside the pane with its chrome hidden ----
 function Viewer({ id }: { id: string }) {
   const x = itemOf(id)
+  if (K.task(id)) return <TaskPage id={id} /> // a tab kept from before assignments opened as task pages
   if (!x) return <Panel className="p-5 text-mute">This item is no longer on K-Hub.</Panel>
   if (x.i.mod === 'folder') return <Folder x={x} />
   if (K.LIVE && x.i.url && x.i.mod === 'resource') return <Res url={x.i.url} title={x.i.title} />
@@ -498,7 +523,7 @@ function Search() {
   const layers: GlassSearchLayer[] = [
     { value: 'work', label: 'Work', icon: I.list, items: X.TASKS.map(t => ({ value: 'task-' + t.id, label: t.title, description: K.course(t.c)?.name })) },
     { value: 'courses', label: 'Courses', icon: I.books, items: X.COURSES.map(c => ({ value: 'course-' + c.id, label: c.name })) },
-    { value: 'materials', label: 'Materials', icon: I.file, items: X.COURSES.flatMap(c => c.items.filter(i => i.mod !== 'label' && !K.task(i.id)).map(i => ({ value: 'item-' + i.id, label: i.title, description: c.name }))).concat(Object.entries(X.F).flatMap(([k, fs]) => fs.map((f, n) => ({ value: 'doc-' + k + '.' + n, label: f[0], description: itemOf(k)?.i.title || 'Folder' })))) },
+    { value: 'materials', label: 'Materials', icon: I.file, items: X.COURSES.flatMap(c => c.items.filter(i => i.mod !== 'label' && !X.TASKS.some(t => t.id === i.id)).map(i => ({ value: (K.task(i.id) ? 'task-' : 'item-') + i.id, label: i.title, description: c.name }))).concat(Object.entries(X.F).flatMap(([k, fs]) => fs.map((f, n) => ({ value: 'doc-' + k + '.' + n, label: f[0], description: itemOf(k)?.i.title || 'Folder' })))) },
   ]
   return <GlassSearch label="Search" placeholder="Search everything" layers={layers} limit={6} className="w-full" onAction={i => open(i.value)} />
 }

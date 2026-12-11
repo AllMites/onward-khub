@@ -129,6 +129,13 @@ table,.generaltable,.table{color:var(--ink)!important;border-color:var(--line)!i
 .submissionstatustable td.submissionstatussubmitted,.submissionstatustable td.earlysubmission,td.submissiongraded{background:color-mix(in srgb,var(--good) 18%,transparent)!important}
 .submissionstatustable td.latesubmission,td.overdue{background:var(--bad-tint)!important;color:var(--bad)!important}
 .filemanager .fp-content,.filemanager-container,.dndupload-message,.fp-navbar,.filemanager .fp-toolbar{background:var(--bg)!important;border-color:var(--line)!important;border-radius:14px!important;color:var(--ink)!important}
+/* Rubric tables: K-Hub paints rows light and sets widths that squeeze the text. Scroll sideways instead, on the page's own colours. */
+.gradingform_rubric{overflow-x:auto!important;max-width:100%!important}
+.gradingform_rubric table,.gradingform_rubric tr,.gradingform_rubric td,.gradingform_rubric th,.gradingform_rubric .criterion,.gradingform_rubric .levels{background:transparent!important;color:var(--ink)!important;border-color:var(--line)!important}
+.gradingform_rubric td.description{min-width:160px!important;font-weight:600;vertical-align:top;padding:10px!important}
+.gradingform_rubric td.level{min-width:170px!important;vertical-align:top;padding:10px!important;line-height:1.4}
+.gradingform_rubric td.level.checked{background:var(--tint)!important}
+.gradingform_rubric .score,.gradingform_rubric .scorevalue{color:var(--accent)!important;font-weight:700}
 img,video,iframe{max-width:100%}
 #region-main img.img-fluid,#region-main .no-overflow img:not(.icon):not(.activityicon){border-radius:12px;height:auto}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

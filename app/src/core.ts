@@ -7,8 +7,9 @@ export type Section = { id: number; title: string; url?: string }
 export type Course = { id: number; name: string; s: string; tracked: number; done: number; sections: Section[]; items: Item[]; grade?: string }
 // state: 'todo' = K-Hub says not handed in. 'unknown' = the course has no tracking, so only the student knows.
 // loose: undated and untracked, so nothing says it matters now. top: the few loose ones worth asking about on Today.
-export type Task = { id: string; c: number; title: string; url?: string; due?: number | string; state: 'todo' | 'unknown'; mod?: string; steps?: Step[]; hand?: string[]; brief?: string; loose?: boolean; top?: boolean }
-export type Detail = { at: number; html: string; lost: number; text: string; files: [string, string][]; status: string; grade: string; submitted: boolean; mine: string[]; canEdit: boolean; needsSubmit: boolean; form?: Form | null }
+export type Task = { id: string; c: number; title: string; url?: string; due?: number | string; state: 'todo' | 'unknown'; mod?: string; fin?: boolean; steps?: Step[]; hand?: string[]; brief?: string; loose?: boolean; top?: boolean }
+export type Detail = { at: number; html: string; lost: number; text: string; files: [string, string][]; status: string; grade: string; submitted: boolean; mine: string[]; canEdit: boolean; needsSubmit: boolean; form?: Form | null; rubric?: Crit[] }
+export type Crit = { name: string; note: string; levels: { text: string; pts: number; on: boolean }[] } // one thing the work is graded on; on = the level the teacher gave
 export type Form = { text: boolean; had: string; files: boolean; types: string[]; statement: string }
 type Brief = { h: number; sum: string; steps: Step[]; hand: string[]; watch: string[] }
 export type Group = 'date' | 'course' | 'kind'
@@ -68,12 +69,17 @@ export const reset = () => { X.S = blank(); save() }
 
 // ---- rules ----
 export const course = (id: number) => X.COURSES.find(c => c.id === id)
-export const task = (id: string) => X.TASKS.find(t => t.id === id)
+export const task = (id: string) => X.TASKS.find(t => t.id === id) || past(id)
+// An assignment that is off the to-do list (handed in, closed) still opens as a task page here, not as K-Hub's own page.
+const made: Record<string, Task> = {}
+function past(id: string) {
+  for (const c of X.COURSES) { const i = c.items.find(x => x.id === id); if (i) return i.mod === 'assign' && i.url ? (made[id] ??= { id, c: c.id, title: i.title, url: i.url, mod: 'assign', state: 'unknown', fin: i.done === true }) : undefined }
+}
 export const stepsOf = (t: Task): Step[] => X.S.ai[t.id]?.steps || t.steps || [['Do it and hand it in', 20]] // ponytail: flat 20 min guess when there is no AI brief and no steps
 export const ticked = (t: Task) => stepsOf(t).filter((_, i) => X.S.ticks[t.id + ':' + i]).length
 const isDone = (t: Task) => X.S.done[t.id] === 1 || ((!!t.steps || !!X.S.ai[t.id]) && ticked(t) === stepsOf(t).length)
 // The student's own mark wins. Then what K-Hub says about the hand-in. Then the guess from the course page.
-export const state = (t: Task): 'done' | 'todo' | 'unknown' => isDone(t) ? 'done' : X.S.done[t.id] === 0 ? 'todo' : X.D[t.id]?.submitted ? 'done' : X.D[t.id]?.canEdit ? 'todo' : t.state
+export const state = (t: Task): 'done' | 'todo' | 'unknown' => isDone(t) ? 'done' : X.S.done[t.id] === 0 ? 'todo' : X.D[t.id]?.submitted || t.fin ? 'done' : X.D[t.id]?.canEdit ? 'todo' : t.state
 export const nextStep = (t: Task) => stepsOf(t).findIndex((_, i) => !X.S.ticks[t.id + ':' + i])
 export const minsLeft = (t: Task) => stepsOf(t).reduce((a, s, i) => a + (X.S.ticks[t.id + ':' + i] ? 0 : s[1]), 0)
 export const dueMs = (t: Task) => t.due ? +new Date(t.due) : Infinity
@@ -289,6 +295,12 @@ export function tidy(html: string) {
   to.querySelectorAll('p,div,li,strong,em,u,h3,a').forEach(e => { if (!e.textContent!.trim() && !e.querySelector('img')) e.remove() })
   return { html: to.innerHTML, lost: lost.n }
 }
+// K-Hub's rubric table as plain data. When the page has it twice (the blank one and the graded one), the graded one wins.
+function rubricOf(v: Document): Crit[] {
+  const all = [...v.querySelectorAll('.gradingform_rubric')], box = all.find(b => b.querySelector('td.level.checked')) || all[0], T = (e?: Element | null) => (e?.textContent || '').replace(/\s+/g, ' ').trim()
+  return box ? [...box.querySelectorAll('tr.criterion')].map(r => ({ name: T(r.querySelector('td.description')), note: T(r.querySelector('td.remark')),
+    levels: [...r.querySelectorAll('td.level')].map(l => ({ text: T(l.querySelector('.definition')), pts: parseFloat(T(l.querySelector('.scorevalue'))) || 0, on: l.classList.contains('checked') })) })).filter(c => c.name && c.levels.length) : []
+}
 async function loadAssign(t: Task, withForm = false): Promise<Detail> {
   const v = await page(t.url!), intro = v.querySelector('#intro, .activity-description')?.innerHTML || ''
   const row = (name: string) => [...v.querySelectorAll('.submissionstatustable tr, .submissionsummarytable tr')].find(r => r.querySelector('th')?.textContent!.trim() === name)?.querySelector('td')?.textContent!.replace(/\s+/g, ' ').trim()
@@ -296,6 +308,7 @@ async function loadAssign(t: Task, withForm = false): Promise<Detail> {
     files: [...v.querySelectorAll<HTMLAnchorElement>('a[href*="/introattachment/"]')].map(a => [a.textContent!.trim(), a.href] as [string, string]).filter(f => f[0]),
     status: row('Submission status') || '', grade: row('Grade') || '', submitted: !!v.querySelector('td.submissionstatussubmitted'),
     mine: [...new Set([...v.querySelectorAll('a[href*="/assignsubmission_file/"]')].map(a => a.textContent!.trim()).filter(Boolean))],
+    rubric: rubricOf(v),
     canEdit: !!v.querySelector('input[name=action][value=editsubmission]'), needsSubmit: !!v.querySelector('input[name=action][value=submit]'), form: X.D[t.id]?.form }
   if (withForm && d.canEdit) {
     const f = (await page(t.url + '&action=editsubmission')).querySelector('form.mform'), ta = f?.querySelector<HTMLTextAreaElement>('[name="onlinetext_editor[text]"]'), st = f?.querySelector('[name=submissionstatement]')
@@ -316,7 +329,7 @@ const opened: Record<string, number> = {}
 export function openTask(t: Task) { // on opening a task: fresh status and the hand-in form, at most once a minute
   if (!LIVE || !isAssign(t) || Date.now() - (opened[t.id] || 0) < 6e4) return
   opened[t.id] = Date.now()
-  loadAssign(t, true).then(d => { X.D[t.id] = d; delete X.loadErr[t.id]; keepD(); aiBrief(t) }).catch(e => { X.loadErr[t.id] = e.message === 'signin' ? 'signed out' : 'no connection' }).finally(bump)
+  loadAssign(t, true).then(d => { X.D[t.id] = d; delete X.loadErr[t.id]; keepD(); if (!t.fin) aiBrief(t) }).catch(e => { X.loadErr[t.id] = e.message === 'signin' ? 'signed out' : 'no connection' }).finally(bump)
 }
 // Hand in. Gets a fresh form from K-Hub, uploads the files to its draft area, then saves the form the way K-Hub's own page does.
 const esc = (s: string) => s.replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]!))
