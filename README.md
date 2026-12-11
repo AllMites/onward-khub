@@ -23,6 +23,8 @@ Onward is one screen. Nothing reloads the page.
 - **Stream (home tab):** the week at a glance, one suggested next step, then all your work. Group it by date, course or type. Tap the star on work you want first; starred work leads the suggestion.
 - **Tabs and split view:** open as many things as you like. Ctrl-click (or middle-click) opens a thing beside what you have open, and the split button on a tab moves it to the other side. Good for reading a lesson while you write.
 - **Drag things:** drag any item, task or tab. A label follows the pointer. Hold it over a pane to open it there, over the right side to see the screen split before you let go, or along the tab bar, where the other tabs move aside. Escape cancels. Drag the bars between the list and the panes to resize them (double-click to reset).
+- **Folders:** a K-Hub folder (learning guides, references) shows as a plain list of its files. Each file opens in a tab, or beside, like anything else.
+- **Hand in:** drop files on the box or choose them, remove any one before sending, and write text answers in the field. The status K-Hub reports is shown at the top of the box.
 - **Right-click** anything for its actions: open beside, mark done, pick first, mark as seen, close tabs.
 - **Marks:** a circle is work you can finish (dashed when only you know if it is done). A page icon is a file or link: it is new until you open it, and never counts as unfinished. New reading sits in its own group and is not suggested as work.
 - **Quick done:** tap the circle on any task in the stream. A toast lets you undo.

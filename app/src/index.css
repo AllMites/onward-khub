@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* Plus Jakarta Sans, the ForeFlux face. One variable file, Latin only, inlined into the script. */
+@font-face { font-family: "Plus Jakarta Sans Variable"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations"); }
 
 /* Onward tokens. Light first, dark below. Same values the K-Hub skin (skin.css) uses. */
 @theme {
@@ -7,7 +10,7 @@
   --color-bad: #d70015; --color-bad-tint: #ffe5e7;
   /* Motion: glide settles without bounce (layout, fades). pop overshoots a touch (pick up, tick, land). */
   --ease-glide: cubic-bezier(0.16, 1, 0.3, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -16,7 +19,7 @@
     --color-bad: #ff6961; --color-bad-tint: #3a1517; color-scheme: dark;
   }
 }
-html, body { height: 100%; background: var(--color-bg); color: var(--color-ink); font: 17px/25px var(--font-sans); -webkit-font-smoothing: antialiased; }
+html, body { height: 100%; background: var(--color-bg); color: var(--color-ink); font: 16px/24px var(--font-sans); -webkit-font-smoothing: antialiased; }
 body { overflow: hidden; }
 button { cursor: pointer; }
 /* Scrollbars: no track, no arrows. The thumb is faint until the pointer is on it. */
@@ -30,11 +33,24 @@ button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
 
 /* The teacher's brief: cleaned HTML, so it needs its own reading styles. */
-.prose { padding: 14px 18px; font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
-.prose > * + * { margin-top: 10px; }
+.prose { padding: 18px 20px; font-size: 16px; line-height: 26px; overflow-wrap: anywhere; max-width: 68ch; }
+.prose > * + * { margin-top: 12px; }
+.prose :is(h1, h2, h3, h4, h5) { font-weight: 700; font-size: 17px; line-height: 24px; letter-spacing: -0.01em; margin-top: 22px; }
+.prose > :first-child { margin-top: 0; }
+.prose :is(b, strong) { font-weight: 700; }
 .prose ul { list-style: disc; padding-left: 22px; } .prose ol { list-style: decimal; padding-left: 22px; }
-.prose a { color: var(--color-accent); } .prose h3 { font-weight: 700; } .prose img { max-width: 100%; height: auto; border-radius: 10px; }
-.prose table { display: block; overflow-x: auto; } .prose td, .prose th { border: 1px solid var(--color-line); padding: 4px 8px; }
+.prose li + li { margin-top: 4px; } .prose li::marker { color: var(--color-mute); }
+.prose a { color: var(--color-accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent) 40%, transparent); text-underline-offset: 3px; }
+.prose a:hover { text-decoration-color: currentColor; }
+.prose blockquote { border-left: 3px solid var(--color-line); padding-left: 14px; color: var(--color-mute); }
+.prose hr { border-color: var(--color-line); margin-block: 18px; }
+.prose :is(code, pre) { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 14px; background: var(--color-fill); border-radius: 6px; padding: 1px 5px; }
+.prose pre { padding: 12px 14px; overflow-x: auto; border-radius: 12px; }
+.prose img { max-width: 100%; height: auto; border-radius: 12px; }
+.prose table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 15px; line-height: 22px; }
+.prose td, .prose th { border: 1px solid var(--color-line); padding: 6px 10px; vertical-align: top; } .prose th { background: var(--color-fill); font-weight: 600; text-align: left; }
+/* Pasted from Word: K-Hub briefs carry their own sizes and colours, which fight the page. */
+.prose [style] { font-family: inherit !important; font-size: inherit !important; line-height: inherit !important; color: inherit !important; background: none !important; }
 /* Touch feedback: a thing gives a little under the pointer. */
 .tap { transition: scale .14s var(--ease-glide), background-color .15s; } .tap:active { scale: .97; }
 body.dragging { user-select: none; cursor: grabbing; } body.dragging * { cursor: grabbing !important; }

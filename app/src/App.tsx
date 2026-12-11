@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassButton, GlassCard, GlassSlideToConfirm, GlassTabs } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { GlassSearch, type GlassSearchLayer } from '@/components/liquid-glass/glass-search'
@@ -43,7 +43,9 @@ function shut(n: number, id: string) {
 const go = (id: string, e?: { ctrlKey: boolean; metaKey: boolean; button: number }) => open(id, !!e && (e.ctrlKey || e.metaKey || e.button === 1))
 const itemOf = (id: string) => { for (const c of X.COURSES) { const i = c.items.find(x => x.id === id); if (i) return { c, i } } }
 const cmid = (u?: string) => (String(u || '').match(/[?&]id=(\d+)/) || [])[1]
-const titleOf = (id: string) => id === 'stream' ? 'Stream' : id.startsWith('task-') ? K.task(id.slice(5))?.title : id.startsWith('course-') ? K.course(+id.slice(7))?.name : itemOf(id.slice(5))?.i.title
+const docOf = (id: string) => { const [f, n] = id.slice(4).split('.'); return X.F[f]?.[+n] } // one file inside a K-Hub folder: doc-<folder>.<n>
+const framed = (id: string) => K.LIVE && (id.startsWith('doc-') || (id.startsWith('item-') && itemOf(id.slice(5))?.i.mod !== 'folder'))
+const titleOf = (id: string) => id === 'stream' ? 'Stream' : id.startsWith('doc-') ? docOf(id)?.[0] : id.startsWith('task-') ? K.task(id.slice(5))?.title : id.startsWith('course-') ? K.course(+id.slice(7))?.name : itemOf(id.slice(5))?.i.title
 const finishTask = (t: Task) => { buzz(); K.mark(t.id, 1); toast('Marked done', { description: t.title, action: { label: 'Undo', onAction: () => K.mark(t.id, null) } }) }
 
 // ---- direct handling: anything with an id can be dragged into a pane or onto the tab bar, and right-clicked ----
@@ -330,6 +332,13 @@ function TaskPage({ id }: { id: string }) {
     </div>
   </>
 }
+// Long text shows its first screenful, then the rest on request.
+function Clamp({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), [tall, setTall] = useState(false), [all, setAll] = useState(false)
+  useEffect(() => { setTall((box.current?.scrollHeight ?? 0) > 460) }, [children])
+  return <><div ref={box} className={`relative overflow-hidden ${tall && !all ? 'max-h-96' : ''}`}>{children}{tall && !all && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-linear-to-t from-surface to-transparent" />}</div>
+    {tall && <button className="tap block w-full border-t border-line py-3 text-[15px] font-semibold text-accent" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all of it'}</button>}</>
+}
 function Brief({ t }: { t: Task }) {
   const x = X.D[t.id]
   const body = x?.html ? <div className="prose" dangerouslySetInnerHTML={{ __html: x.html }} /> /* cleaned by tidy(): safe tags only */ : t.brief ? <div className="prose whitespace-pre-line">{t.brief}</div> : null
@@ -338,25 +347,46 @@ function Brief({ t }: { t: Task }) {
     {x?.lost ? <p className="px-4 pb-4 text-[15px] text-mute">{x.lost} embedded item{x.lost === 1 ? '' : 's'} (video or outside content) cannot show here. Open on K-Hub to see {x.lost === 1 ? 'it' : 'them'}.</p> : null}</>
   return <><H2 note={X.aiBusy[t.id] ? 'Writing the short version…' : X.aiErr[t.id] ? 'Short version failed: ' + X.aiErr[t.id] : undefined}>Brief</H2>
     {X.aiErr[t.id] && <Chip onClick={() => K.aiBrief(t, true)}>Try again</Chip>}
-    <Panel>{X.S.ai[t.id] ? <details><summary className={row + ' cursor-pointer font-semibold'}>Teacher's full brief</summary>{body}{more}</details> : <>{body}{more}</>}</Panel></>
+    <Panel>{X.S.ai[t.id] ? <details><summary className={row + ' cursor-pointer font-semibold'}>Teacher's full brief</summary>{body}{more}</details> : <Clamp>{body}{more}</Clamp>}</Panel></>
 }
 function Hand({ t, list }: { t: Task; list?: string[] }) {
   const rows = (list || []).map((h, i) => <div key={i} className={row}>{h}</div>)
   if (!K.LIVE || !K.isAssign(t)) return rows.length ? <><H2>Hand in</H2><Panel>{rows}</Panel></> : null
   const x = X.D[t.id], f = x?.canEdit ? x.form : null, m = X.handMsg[t.id], ready = K.handReady(t)
-  const chips = (names: string[]) => <div className="mt-2 flex flex-wrap gap-2">{names.map(n => <span key={n} className="rounded-full bg-fill px-3.5 py-1.500 text-[15px] font-semibold">{n}</span>)}</div>
+  const add = (list: FileList | File[]) => { // same name replaces; a dropped file must be a kind K-Hub takes
+    const ok = [...list].filter(n => !f?.types.length || f.types.some(k => k === '*' || n.name.toLowerCase().endsWith(k.toLowerCase()) || (k.includes('/') && n.type.startsWith(k.replace('*', '')))))
+    if (ok.length < list.length) toast(`${list.length - ok.length} file${list.length - ok.length === 1 ? '' : 's'} left out: K-Hub takes ${f!.types.join(', ')} here`)
+    X.pick = { id: t.id, files: [...(X.pick.id === t.id ? X.pick.files : []).filter(q => !ok.some(n => n.name === q.name)), ...ok] }; K.bump()
+  }
+  const size = (b: number) => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB'
+  const fileRow = (name: string, note: string, off?: () => void) => <div key={name} className="flex min-h-12 items-center gap-3 rounded-xl bg-fill px-3 py-1.5">
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-tint text-accent [&>svg]:size-4">{I.file}</span>
+    <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{name}</span><span className="block text-[13px] leading-4 text-mute">{note}</span></span>
+    {off && <button aria-label={'Remove ' + name} className="tap grid size-8 shrink-0 place-items-center rounded-full hover:bg-line [&>svg]:size-3" onClick={off}>{I.close}</button>}
+  </div>
+  const words = (X.S.draft[t.id] ?? f?.had ?? '').trim().split(/\s+/).filter(Boolean).length
+  const state = x ? x.status || 'Nothing handed in yet' : X.loadErr[t.id] ? 'Could not reach K-Hub: ' + X.loadErr[t.id] : 'Checking K-Hub…'
   return <>
-    <H2 note={(x ? x.status || 'Nothing handed in yet' : X.loadErr[t.id] ? 'Could not reach K-Hub: ' + X.loadErr[t.id] : 'Checking K-Hub…') + (x?.grade ? ' · Grade: ' + x.grade : '')}>Hand in</H2>
-    <Panel>
-      {rows}
-      {x?.mine.length ? <div className="border-b border-line p-4 text-[15px] text-mute">On K-Hub now{chips(x.mine)}</div> : null}
-      {x && !x.canEdit && <div className="p-4 text-[15px] text-mute">K-Hub is not taking hand-ins for this one.</div>}
-      {f?.text && <textarea key={t.id} aria-label="Your answer" defaultValue={X.S.draft[t.id] ?? f.had} onInput={e => { X.S.draft[t.id] = e.currentTarget.value; K.save() }} placeholder="Write your answer here. Kept on this device until you hand in." className="block min-h-40 w-full resize-y border-b border-line bg-transparent p-4 outline-none" />}
-      {f?.files && <div className="border-b border-line p-4 last:border-b-0">
-        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full bg-fill px-5 font-semibold focus-within:outline-3 focus-within:outline-accent"><input className="sr-only" type="file" multiple accept={f.types.join(',')} onChange={e => { const add = [...e.currentTarget.files!]; X.pick = { id: t.id, files: [...(X.pick.id === t.id ? X.pick.files : []).filter(p => !add.some(n => n.name === p.name)), ...add] }; K.bump() }} />{ready.files.length ? 'Add more files' : 'Choose files'}</label>
-        {ready.files.length > 0 && <>{chips(ready.files.map(p => p.name))}<button className="mt-2 text-[15px] text-accent" onClick={() => { X.pick = { id: '', files: [] }; K.bump() }}>Clear</button></>}
+    <H2>Hand in</H2>
+    <Panel className="space-y-4 p-4">
+      <div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-[14px] font-semibold ${x?.submitted ? 'bg-tint text-accent' : X.loadErr[t.id] ? 'bg-bad-tint text-bad' : 'bg-fill text-mute'}`}>{state}</span>{x?.grade && <span className="rounded-full bg-fill px-3 py-1 text-[14px] font-semibold">Grade: {x.grade}</span>}</div>
+      {rows.length > 0 && <ul className="list-disc space-y-1 pl-5 text-[15px] text-mute">{(list || []).map((h, i) => <li key={i}>{h}</li>)}</ul>}
+      {x?.mine.length ? <div className="space-y-2"><p className="text-[14px] font-semibold text-mute">On K-Hub now</p>{x.mine.map(n => fileRow(n, 'Handed in'))}</div> : null}
+      {x && !x.canEdit && <p className="text-[15px] text-mute">K-Hub is not taking hand-ins for this one.</p>}
+      {f?.text && <div className="rounded-2xl border border-line bg-bg transition-colors focus-within:border-accent">
+        <textarea key={t.id} aria-label="Your answer" defaultValue={X.S.draft[t.id] ?? f.had} onInput={e => { X.S.draft[t.id] = e.currentTarget.value; K.save(); K.bump() }} placeholder="Write your answer here." className="block min-h-40 w-full resize-y bg-transparent p-4 outline-none" />
+        <p className="flex justify-between border-t border-line px-4 py-2 text-[13px] text-mute"><span>Kept on this device until you hand in</span><span>{words} word{words === 1 ? '' : 's'}</span></p>
       </div>}
-      {f?.statement && <label className="flex gap-3 p-4 text-[15px]"><input type="checkbox" className="mt-1 size-5 shrink-0 accent-(--color-accent)" checked={!!X.agree[t.id]} onChange={e => { X.agree[t.id] = e.currentTarget.checked; K.bump() }} /><span>{f.statement}</span></label>}
+      {f?.files && <div className="space-y-2">
+        <label onDragOver={e => { e.preventDefault(); e.currentTarget.dataset.over = '1' }} onDragLeave={e => { delete e.currentTarget.dataset.over }} onDrop={e => { e.preventDefault(); delete e.currentTarget.dataset.over; add(e.dataTransfer.files) }}
+          className="tap flex min-h-24 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed border-line px-4 py-5 text-center hover:border-accent hover:bg-tint/40 focus-within:border-accent data-over:border-accent data-over:bg-tint">
+          <input className="sr-only" type="file" multiple accept={f.types.join(',')} onChange={e => { add(e.currentTarget.files!); e.currentTarget.value = '' }} />
+          <span className="font-semibold text-accent">{ready.files.length ? 'Add more files' : 'Choose files'}</span>
+          <span className="text-[14px] text-mute">or drop them here{f.types.length && f.types[0] !== '*' ? ' · ' + f.types.join(', ') : ''}</span>
+        </label>
+        {ready.files.map(q => fileRow(q.name, size(q.size) + ' · ready to send', () => { X.pick = { id: t.id, files: X.pick.files.filter(o => o !== q) }; K.bump() }))}
+      </div>}
+      {f?.statement && <label className="flex gap-3 rounded-2xl bg-fill p-3 text-[15px]"><input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-(--color-accent)" checked={!!X.agree[t.id]} onChange={e => { X.agree[t.id] = e.currentTarget.checked; K.bump() }} /><span>{f.statement}</span></label>}
     </Panel>
     {m && <p role="status" className={`mt-3 rounded-2xl px-4 py-3 text-[15px] font-semibold ${m.ok ? 'bg-tint text-accent' : 'bg-bad-tint text-bad'}`}>{m.text}</p>}
     {/* Sliding is the confirmation: your teacher sees whatever is sent. */}
@@ -369,8 +399,30 @@ function Hand({ t, list }: { t: Task; list?: string[] }) {
 function Viewer({ id }: { id: string }) {
   const x = itemOf(id)
   if (!x) return <Panel className="p-5 text-mute">This item is no longer on K-Hub.</Panel>
+  if (x.i.mod === 'folder') return <Folder x={x} />
   if (!K.LIVE || !x.i.url) return <><Head over={x.c.name}>{x.i.title}</Head><Panel className="p-5 text-mute">Sample data: on K-Hub this {x.i.mod} opens right here, without leaving the page.</Panel></>
   return <iframe title={x.i.title} src={x.i.url} className="absolute inset-0 size-full border-0 bg-surface" />
+}
+
+// A K-Hub folder (learning guides, references) as a plain list. Each file opens in a tab like anything else.
+function Folder({ x }: { x: NonNullable<ReturnType<typeof itemOf>> }) {
+  const id = x.i.id, files = X.F[id], [err, setErr] = useState(''), shown = UI.panes.map(p => p.on)
+  useEffect(() => { K.folder(id).catch(e => setErr(e.message === 'signin' ? 'You are signed out of K-Hub.' : 'Could not reach K-Hub.')) }, [id])
+  return <><Head over={x.c.name}>{x.i.title}</Head>
+    {!files ? <Panel className="p-5 text-mute">{err || 'Reading the folder…'}</Panel> : !files.length ? <Panel className="p-5 text-mute">This folder is empty.</Panel> : <>
+      <p className="mb-2 px-1 text-[15px] text-mute">{files.length} file{files.length === 1 ? '' : 's'}{err ? ' · saved copy, ' + err.toLowerCase() : ''}</p>
+      <Panel>{files.map((f, n) => { const to = 'doc-' + id + '.' + n, dot = f[0].lastIndexOf('.')
+        return <button key={to} className={`${row} tap hover:bg-fill ${shown.includes(to) ? 'bg-tint' : ''}`} title={f[0]} onClick={e => go(to, e)} onAuxClick={e => e.button === 1 && go(to, e)} {...dragProps(to)} {...ctx(to)}>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-tint text-accent [&>svg]:size-5">{I.file}</span>
+          <Label title={dot > 0 ? f[0].slice(0, dot) : f[0]} sub={dot > 0 ? f[0].slice(dot + 1).toUpperCase() : undefined} /></button> })}</Panel></>}
+    {K.LIVE && x.i.url && <a className="block py-4 text-center text-accent" href={x.i.url} target="_blank" rel="noopener">Open on K-Hub in a new tab</a>}
+  </>
+}
+function Doc({ id }: { id: string }) {
+  const f = docOf(id)
+  if (!f) return <Panel className="p-5 text-mute">This file is no longer in its folder.</Panel>
+  if (!K.LIVE || !f[1]) return <><Head over="File">{f[0]}</Head><Panel className="p-5 text-mute">Sample data: on K-Hub this file opens right here.</Panel></>
+  return <iframe title={f[0]} src={f[1]} className="absolute inset-0 size-full border-0 bg-surface" />
 }
 
 // ---- sidebar: search, the stream, and every course as a tree down to each item ----
@@ -436,7 +488,7 @@ function Side() {
   </aside>
 }
 function PaneView({ p, n }: { p: Pane; n: number }) {
-  const id = p.on, frame = id.startsWith('item-') && K.LIVE, other = UI.panes.length > 1
+  const id = p.on, frame = framed(id), other = UI.panes.length > 1
   // While a tab is dragged over this bar, the tabs after the landing place step aside to show the gap.
   const rest = p.tabs.filter(t => t !== drag?.id && t !== 'stream'), over = hot?.zone === 'tabs' && hot.pane === n
   const gapAt = over ? (hot!.before ? rest.indexOf(hot!.before) : rest.length) : -1, here = hot?.zone === 'here' && hot.pane === n
@@ -455,8 +507,8 @@ function PaneView({ p, n }: { p: Pane; n: number }) {
       {id !== 'stream' && id && <span className="hidden shrink-0 lg:block"><GlassButton size="sm" className="w-8 !px-0" aria-label={other ? 'Move this tab to the other side' : 'Open this tab beside'} icon={I.split} onClick={() => place(id, n ? 0 : 1)} /></span>}
     </div>
     <div data-body={n} className="relative min-h-0">
-      {frame ? <Viewer key={id} id={id.slice(5)} /> : <div key={id} className="absolute inset-0 overflow-auto [animation:rise_.24s_var(--ease-glide)]"><div className="mx-auto max-w-2xl px-4 pt-6 pb-16">
-        {id === 'stream' ? <Stream /> : id.startsWith('task-') ? <TaskPage id={id.slice(5)} /> : id.startsWith('course-') ? <CoursePage id={+id.slice(7)} /> : id.startsWith('item-') ? <Viewer id={id.slice(5)} /> : <Panel className="p-5 text-mute">Pick something from the course list.</Panel>}
+      {frame ? (id.startsWith('doc-') ? <Doc key={id} id={id} /> : <Viewer key={id} id={id.slice(5)} />) : <div key={id} className="absolute inset-0 overflow-auto [animation:rise_.24s_var(--ease-glide)]"><div className="mx-auto max-w-2xl px-4 pt-6 pb-16">
+        {id === 'stream' ? <Stream /> : id.startsWith('task-') ? <TaskPage id={id.slice(5)} /> : id.startsWith('course-') ? <CoursePage id={+id.slice(7)} /> : id.startsWith('item-') ? <Viewer id={id.slice(5)} /> : id.startsWith('doc-') ? <Doc id={id} /> : <Panel className="p-5 text-mute">Pick something from the course list.</Panel>}
       </div></div>}
       {/* While something is dragged, a sheet covers the pane: a framed K-Hub page would swallow the pointer. */}
       {drag && <div className={`absolute inset-0 z-20 grid place-items-center transition-colors duration-200 ${here ? 'bg-tint/70' : ''}`}>{here && <span className="rounded-full bg-accent px-4 py-1.5 text-[15px] font-semibold text-white [animation:ghost-in_.2s_var(--ease-pop)]">Open here</span>}</div>}

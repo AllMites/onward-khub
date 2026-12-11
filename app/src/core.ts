@@ -51,6 +51,7 @@ const read = <T,>(k: string, fallback: T): T => { try { return JSON.parse(localS
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private mode or full: the page still works */ } }
 export const X = {
   S: { ...blank(), ...read<Partial<Saved>>(KEY, {}) } as Saved, // the student's own marks, kept on this device
+  F: read<Record<string, [string, string][]>>('onward.folders', {}), // per K-Hub folder: its files as [name, link]
   D: read<Record<string, Detail>>('onward.detail', {}), // per assignment: brief, hand-in status and form, as K-Hub last reported them
   COURSES: LIVE ? [] as Course[] : SAMPLE_COURSES, TASKS: LIVE ? [] as Task[] : SAMPLE_TASKS,
   syncedAt: 0, stale: '' as '' | 'offline' | 'signin', lastErr: '', busy: false,
@@ -222,6 +223,14 @@ export function build(cl: any, act: any, up: any, states: any[]) {
 async function page(u: string) {
   const r = await fetch(u); if (/\/login\//.test(r.url)) throw new Error('signin')
   const raw = await r.text(); return Object.assign(parse(raw), { raw })
+}
+// A K-Hub folder's files, read from its page, so they can be listed here and opened one at a time.
+export async function folder(id: string) {
+  if (!LIVE) { X.F[id] ??= ['Guide 1_1.pdf', 'Guide 1_2.pdf', 'Guide 2_1 (Updated).pdf', 'Worked solutions.pdf'].map(n => [n, '']); return bump() }
+  const d = await page('/mod/folder/view.php?id=' + id), seen = new Set<string>()
+  X.F[id] = [...d.querySelectorAll<HTMLAnchorElement>('a[href*="pluginfile.php"]')].map(a => [a.textContent!.trim(), a.getAttribute('href')!.replace(/[?&]forcedownload=1/, '')] as [string, string])
+    .filter(f => f[0] && !seen.has(f[1]) && !!seen.add(f[1]))
+  write('onward.folders', X.F); bump()
 }
 // Course totals from K-Hub's own grades page, so the student does not open it for one number. Missing is fine.
 async function grades(): Promise<Record<string, string>> {
