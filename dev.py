@@ -30,7 +30,10 @@ BODY = r"""(function () {
   skin();
 
   function dashboard() {
-    const bail = why => { console.error('Onward: gave up, ' + why); root().style.visibility = ''; location.replace('/my/?classic=1'); };
+    const errs = []; addEventListener('error', e => errs.push(e.message + ' @' + String(e.filename).split('/').pop().slice(0, 40) + ':' + (e.lineno || '') + ':' + (e.colno || '')));
+    addEventListener('securitypolicyviolation', e => errs.push('CSP ' + e.violatedDirective + ' ' + e.blockedURI));
+    // The reason survives the trip to the classic dashboard, so a failure can be read afterwards: sessionStorage['onward.bail'].
+    const bail = why => { console.error('Onward: gave up, ' + why); try { sessionStorage.setItem('onward.bail', why + ' | ' + errs.slice(0, 5).join(' | ')); } catch {} root().style.visibility = ''; location.replace('/my/?classic=1'); };
     const hide = () => root() && (root().style.visibility = 'hidden');
     hide() || document.addEventListener('readystatechange', hide, {once: true});
     const swap = () => {
@@ -44,7 +47,7 @@ BODY = r"""(function () {
         log('app script added');
         setTimeout(() => {
           const app = document.getElementById('app');
-          if (!app || !app.childElementCount) bail('nothing drawn after 5 s');
+          if (!app || !app.childElementCount) bail('nothing drawn after 5 s (app element ' + (app ? 'present' : 'missing') + ', started ' + (root().dataset.onward || 'no') + ', scripts ' + code.length + ')');
           else log('running');
         }, 5000);
       } catch (e) { bail(String(e)); }

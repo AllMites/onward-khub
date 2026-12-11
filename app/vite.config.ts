@@ -8,5 +8,6 @@ import path from 'node:path'
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
-  build: { target: 'es2022', cssCodeSplit: false, assetsInlineLimit: 1e8 },
+  // iife: the userscript injects the bundle as a plain script. A module script did not start on K-Hub under Tampermonkey.
+  build: { target: 'es2022', cssCodeSplit: false, assetsInlineLimit: 1e8, rollupOptions: { output: { format: 'iife' } } },
 })

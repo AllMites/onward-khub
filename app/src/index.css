@@ -26,3 +26,6 @@ button { cursor: pointer; }
 .prose a { color: var(--color-accent); } .prose h3 { font-weight: 700; } .prose img { max-width: 100%; height: auto; border-radius: 10px; }
 .prose table { display: block; overflow-x: auto; } .prose td, .prose th { border: 1px solid var(--color-line); padding: 4px 8px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* K-Hub's file-type icons have no size of their own, so they would fill the column. */
+.prose img[src*="/theme/image.php"], .prose img[src*="/pix/"] { display: inline; width: 24px; height: 24px; vertical-align: -5px; border-radius: 0; }
+.prose img { max-height: 70vh; object-fit: contain; }
