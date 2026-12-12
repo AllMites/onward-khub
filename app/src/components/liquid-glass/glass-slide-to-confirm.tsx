@@ -870,6 +870,15 @@ export function GlassSlideToConfirm({
     }
     const onUp = (e: PointerEvent) => {
       if (input !== 'drag' || e.pointerId !== finger) return
+      // A fast finger can lift well past its last pointermove: the lift's own position counts.
+      if (e.type === 'pointerup') {
+        dragGoal = localX(e) - grab
+        if (dragGoal >= travel) {
+          commit()
+          wake()
+          return
+        }
+      }
       finger = -1
       root.style.cursor = ''
       const way = clamp(dragGoal, 0, travel) / travel
@@ -950,6 +959,11 @@ export function GlassSlideToConfirm({
     root.addEventListener('pointermove', onMove)
     root.addEventListener('pointerup', onUp)
     root.addEventListener('pointercancel', onUp)
+    // iOS Safari: a fast swipe wobbles vertically at its start and Safari began a scroll, which
+    // cancelled the slide (the thumb snapped home). `touch-none` on the track stops that; this
+    // stops it on WebKit builds that start the pan anyway.
+    const noPan = (e: TouchEvent) => { if (input === 'drag') e.preventDefault() }
+    root.addEventListener('touchmove', noPan, { passive: false })
     root.addEventListener('keydown', onKeyDown)
     root.addEventListener('keyup', onKeyUp)
     root.addEventListener('blur', letGo)
@@ -996,6 +1010,7 @@ export function GlassSlideToConfirm({
       root.removeEventListener('pointermove', onMove)
       root.removeEventListener('pointerup', onUp)
       root.removeEventListener('pointercancel', onUp)
+      root.removeEventListener('touchmove', noPan)
       root.removeEventListener('keydown', onKeyDown)
       root.removeEventListener('keyup', onKeyUp)
       root.removeEventListener('blur', letGo)
@@ -1029,7 +1044,7 @@ export function GlassSlideToConfirm({
       data-glass-host=""
       data-state={state}
       data-disabled={disabled ? '' : undefined}
-      className={`relative isolate block w-full cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-neutral-600 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 aria-disabled:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-neutral-300 ${s.host} ${className}`}
+      className={`relative isolate block w-full cursor-grab touch-none [-webkit-tap-highlight-color:transparent] rounded-full font-medium whitespace-nowrap text-neutral-600 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 aria-disabled:cursor-default data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40 dark:text-neutral-300 ${s.host} ${className}`}
     >
       <GlassStyles />
       <canvas ref={canvasRef} aria-hidden style={{ position: 'absolute', zIndex: 30, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }} />
